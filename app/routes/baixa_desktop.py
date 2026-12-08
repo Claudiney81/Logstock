@@ -683,6 +683,10 @@ def detalhe_baixa(baixa_id):
                 .all()
             )
 
+            if not selecionados:
+                flash("Nenhum item selecionado está pendente de aprovação.", "warning")
+                return redirect(url_for("baixa_desktop.detalhe_baixa", baixa_id=baixa.id))
+
             erros = []
             aprovacoes = []
 
@@ -792,7 +796,14 @@ def detalhe_baixa(baixa_id):
 
             db.session.commit()
 
-            flash("Baixa aprovada com sucesso.", "success")
+            if pendentes:
+                flash(
+                    "Aprovação parcial registrada. A baixa continua em Pendentes "
+                    "porque ainda há itens ou quantidades a aprovar.",
+                    "warning",
+                )
+            else:
+                flash("Baixa aprovada com sucesso.", "success")
             return redirect(url_for("baixa_desktop.baixas_pendentes"))
 
         # ==================================================

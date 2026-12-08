@@ -47,5 +47,34 @@ class BaixaObservacaoTests(unittest.TestCase):
                 self.assertIn(expected, html)
 
 
+class BaixaAprovacaoTests(unittest.TestCase):
+    setUp = test_estoque_minimos.EstoqueMinimosTests.setUp
+    tearDown = test_estoque_minimos.EstoqueMinimosTests.tearDown
+
+    def test_baixa_sai_dos_pendentes_depois_da_aprovacao_completa(self):
+        baixa = BaixaTecnica(tecnico_id=1, tipo_servico_id=1, status='pendente')
+        item = BaixaTecnicaItem(item_id=1, tipo_estoque='empresa',
+                               quantidade=5, status='pendente')
+        baixa.itens.append(item)
+        db.session.add(baixa)
+        db.session.commit()
+        detalhe = f'/baixa_desktop/detalhe/{baixa.id}'
+
+        response = self.client.post(detalhe, data={
+            'aprovar': '1', 'itens': str(item.id), f'qtd_{item.id}': '2',
+        }, follow_redirects=True)
+        self.assertIn('Aprovação parcial registrada', response.get_data(as_text=True))
+        self.assertIn(detalhe, response.get_data(as_text=True))
+        db.session.refresh(item)
+        self.assertEqual(item.quantidade, 3)
+
+        response = self.client.post(detalhe, data={
+            'aprovar': '1', 'itens': str(item.id), f'qtd_{item.id}': '3',
+        }, follow_redirects=True)
+        self.assertIn('Baixa aprovada com sucesso', response.get_data(as_text=True))
+        self.assertNotIn(detalhe, response.get_data(as_text=True))
+        self.assertIn(detalhe, self.client.get('/baixa_desktop/realizadas').get_data(as_text=True))
+
+
 if __name__ == '__main__':
     unittest.main()
