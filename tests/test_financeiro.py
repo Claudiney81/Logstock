@@ -583,6 +583,20 @@ class FinanceiroTests(unittest.TestCase):
         self.assertEqual(contrato.parcelas[36].previsao, Decimal('46.88'))
         self.assertIsNone(contrato.parcelas[36].valor_real)
 
+    def test_comodato_variavel_soma_bases_individuais(self):
+        self.post('/financeiro/clientes/novo', nome='Cliente com bases individuais', ativo='1')
+        cadastro = ClienteFinanceiro.query.one()
+        datas = [vencimento_mensal(date(2027, 1, 10), i).isoformat() for i in range(37)]
+        resposta = self.post('/financeiro/contratos/novo', cliente_id=str(cadastro.id),
+                             modalidade='comodato_variavel', calendario='1', quantidade_parcelas='37',
+                             vencimentos=datas, valores_parcelas=['100,00'] * 35 + ['250,05', '350,05'])
+        self.assertEqual(resposta.status_code, 302)
+        contrato = ContratoFinanceiro.query.one()
+        self.assertEqual(contrato.valor_total, Decimal('4100.10'))
+        self.assertEqual(contrato.parcelas[35].previsao, Decimal('175.04'))
+        self.assertEqual(contrato.parcelas[36].previsao, Decimal('175.03'))
+        self.assertTrue(all(parcela.valor_real is None for parcela in contrato.parcelas))
+
     def test_pagamento_parcial_do_contrato_cobre_varias_parcelas(self):
         contrato = self.contrato(modalidade='venda')
         abertas = contrato.parcelas[:]

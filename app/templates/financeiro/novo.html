@@ -58,13 +58,6 @@
       <input class="form-control" id="forma_pagamento" name="forma_pagamento" list="lista-forma" maxlength="80" value="{{ request.form.get('forma_pagamento','') }}">
       <datalist id="lista-forma">{% for nome in formas_pagamento %}<option value="{{ nome }}">{% endfor %}</datalist>
     </div>
-    <div class="col-md-4" id="campo-total">
-      <label class="form-label" for="valor_total">Valor total (R$)</label>
-      <input class="form-control" id="valor_total" name="valor_total" inputmode="decimal" placeholder="0,00" value="{{ request.form.get('valor_total','') }}">
-      {% if modalidade == 'comodato_variavel' %}
-      <small data-fin-help hidden>O total é dividido pela quantidade de parcelas. Sobre essa base, a previsão é de 70% até a 36ª parcela e 50% a partir da 37ª.</small>
-      {% endif %}
-    </div>
     <div class="col-md-3">
       <label class="form-label" for="quantidade_parcelas">Quantidade de parcelas</label>
       <input class="form-control" id="quantidade_parcelas" name="quantidade_parcelas" type="number" min="1" max="600" required value="{{ request.form.get('quantidade_parcelas',1) }}">
@@ -78,10 +71,12 @@
     <legend class="h5">Datas e valores das parcelas</legend>
     <div class="d-flex flex-wrap gap-2 mb-3">
       <button type="button" class="btn btn-sm btn-outline-primary" id="datas-mensais">Preencher datas mensais</button>
-      <button type="button" class="btn btn-sm btn-outline-primary" id="recalcular-valores">Dividir valor total</button>
     </div>
     <div id="datas" class="row g-3" data-draft-region="vencimentos"></div>
-    <p class="mt-3 mb-0" id="total-parcelas">Soma das parcelas <strong><output id="soma-parcelas"></output></strong> <span class="text-danger" id="diferenca-parcelas" aria-live="polite"></span></p>
+    {% if modalidade == 'comodato_variavel' %}
+    <p class="form-text">Informe a base de cada parcela. A previsão aplica 70% até a 36ª parcela e 50% da 37ª em diante.</p>
+    {% endif %}
+    <p class="mt-3 mb-0" id="total-parcelas">{{ 'Total das bases' if modalidade == 'comodato_variavel' else 'Valor total do contrato' }} <strong><output id="valor_total">R$ 0,00</output></strong></p>
   </fieldset>
   <button class="btn btn-primary mt-3">Salvar lançamento</button>
 </form>
@@ -93,17 +88,14 @@
   const preenchidas = {{ request.form.getlist('vencimentos')|tojson }};
   const valoresPreenchidos = {{ request.form.getlist('valores_parcelas')|tojson }};
   const moeda = new Intl.NumberFormat('pt-BR', {style: 'currency', currency: 'BRL'});
-  const formatoValor = new Intl.NumberFormat('pt-BR', {minimumFractionDigits: 2, maximumFractionDigits: 2});
-  const recalcular = form.querySelector('#recalcular-valores');
+  const variavel = campos.modalidade.value === 'comodato_variavel';
   function lerCentavos(valor) {
     const texto = valor.trim();
-    return Math.round(Number(texto.includes(',') ? texto.replaceAll('.', '').replace(',', '.') : texto) * 100);
+    const numero = Number(texto.includes(',') ? texto.replaceAll('.', '').replace(',', '.') : texto);
+    return Number.isFinite(numero) && numero > 0 ? Math.round(numero * 100) : 0;
   }
   function atualizar() {
-    const variavel = campos.modalidade.value === 'comodato_variavel';
-    campos.valor_total.required = variavel;
     const quantidade = campos.quantidade_parcelas.valueAsNumber;
-    const valor = campos.valor_total.value;
     const exibir = Number.isInteger(quantidade) && quantidade >= 1 && quantidade <= 600;
     const calendario = form.querySelector('#calendario');
     calendario.hidden = !exibir;
@@ -125,60 +117,41 @@
       input.required = true;
       input.value = preenchidas[numero - 1] || '';
       label.htmlFor = input.id;
-      linha.append(label, input);
+      const rotuloValor = document.createElement('label');
+      rotuloValor.className = 'form-label mt-2';
+      rotuloValor.textContent = variavel ? 'Valor base (R$)' : 'Valor (R$)';
+      const valorParcela = document.createElement('input');
+      valorParcela.className = 'form-control';
+      valorParcela.inputMode = 'decimal';
+      valorParcela.placeholder = '0,00';
+      valorParcela.name = 'valores_parcelas';
+      valorParcela.id = `valor-parcela-${numero}`;
+      valorParcela.required = true;
+      valorParcela.value = valoresPreenchidos[numero - 1] || '';
+      rotuloValor.htmlFor = valorParcela.id;
+      linha.append(label, input, rotuloValor, valorParcela);
       datas.append(linha);
     }
-    const centavos = lerCentavos(valor);
-    const divisor = BigInt(quantidade * 100);
-    recalcular.hidden = variavel;
-    recalcular.disabled = variavel || !(centavos >= quantidade);
     let soma = 0;
     for (const [indice, linha] of Array.from(datas.children).entries()) {
-      let campo = linha.querySelector('[name=valores_parcelas]');
-      if (!campo) {
-        const numero = indice + 1;
-        const rotuloValor = document.createElement('label');
-        rotuloValor.className = 'form-label mt-2';
-        rotuloValor.textContent = 'Valor (R$)';
-        rotuloValor.htmlFor = `valor-parcela-${numero}`;
-        const valorParcela = document.createElement('input');
-        valorParcela.className = 'form-control';
-        valorParcela.inputMode = 'decimal';
-        valorParcela.placeholder = '0,00';
-        valorParcela.name = 'valores_parcelas';
-        valorParcela.id = rotuloValor.htmlFor;
-        if (numero <= valoresPreenchidos.length) {
-          valorParcela.value = valoresPreenchidos[numero - 1];
-          valorParcela.dataset.manual = '1';
-        }
-        linha.append(rotuloValor, valorParcela);
-        campo = valorParcela;
+      const campo = linha.querySelector('[name=valores_parcelas]');
+      campo.hidden = false;
+      campo.disabled = false;
+      campo.required = true;
+      const rotulo = campo.labels[0];
+      rotulo.hidden = false;
+      rotulo.textContent = variavel ? 'Valor base (R$)' : 'Valor (R$)';
+      const centavos = lerCentavos(campo.value);
+      if (variavel) {
+        const previsto = Math.floor((centavos * (indice < 36 ? 70 : 50) + 50) / 100);
+        linha.querySelector('label').textContent = previsto
+          ? `Parcela ${indice + 1} · ${moeda.format(previsto / 100)} previsto`
+          : `Parcela ${indice + 1}`;
       }
-      const fracao = Math.floor(centavos / quantidade) + (indice < centavos % quantidade ? 1 : 0);
-      const previsto = Number.isSafeInteger(centavos) && centavos > 0
-        ? Number((BigInt(centavos) * (indice < 36 ? 70n : 50n) + divisor / 2n) / divisor)
-        : 0;
-      linha.querySelector('label').textContent = variavel && centavos > 0
-        ? `Parcela ${indice + 1} · ${moeda.format(previsto / 100)} previsto`
-        : `Parcela ${indice + 1}`;
-      campo.hidden = variavel;
-      if (campo.labels[0]) campo.labels[0].hidden = variavel;
-      campo.disabled = variavel;
-      campo.required = !variavel;
-      if (!variavel && !campo.dataset.manual) campo.value = fracao > 0 ? formatoValor.format(fracao / 100) : '';
-      soma += lerCentavos(campo.value) || 0;
+      soma += centavos;
     }
-    form.querySelector('#total-parcelas').hidden = variavel;
-    form.querySelector('#soma-parcelas').textContent = moeda.format(soma / 100);
-    const diferenca = centavos - soma;
-    form.querySelector('#diferenca-parcelas').textContent = !variavel && centavos > 0 && diferenca !== 0
-      ? `(${diferenca > 0 ? 'Faltam' : 'Sobram'} ${moeda.format(Math.abs(diferenca) / 100)})`
-      : '';
+    form.querySelector('#valor_total').textContent = moeda.format(soma / 100);
   }
-  recalcular.addEventListener('click', () => {
-    for (const campo of datas.querySelectorAll('[name=valores_parcelas]')) delete campo.dataset.manual;
-    atualizar();
-  });
   form.querySelector('#datas-mensais').addEventListener('click', () => {
     const inputs = Array.from(datas.querySelectorAll('[name=vencimentos]'));
     if (!inputs[0]?.value) {
@@ -197,8 +170,7 @@
     }
   });
   form.addEventListener('input', evento => {
-    if (evento.target.name === 'valores_parcelas') evento.target.dataset.manual = '1';
-    atualizar();
+    if (['quantidade_parcelas', 'valores_parcelas'].includes(evento.target.name)) atualizar();
   });
   form.addEventListener('draft:restored', atualizar);
   atualizar();

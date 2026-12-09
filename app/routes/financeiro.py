@@ -291,16 +291,16 @@ def novo():
             total = dinheiro(request.form.get('valor_total'), opcional=True)
             variavel = modalidade == 'comodato_variavel'
             valores = None
+            valores_informados = request.form.getlist('valores_parcelas')
+            if vencimentos and valores_informados:
+                valores = [dinheiro(valor) for valor in valores_informados]
+                if len(valores) != quantidade or any(valor <= 0 for valor in valores):
+                    raise ValueError('Informe um valor positivo para cada parcela.')
+                soma = dinheiro(sum(valores))
+                if total is not None and total != soma:
+                    raise ValueError('A soma das parcelas deve ser igual ao valor total informado.')
+                total = soma
             if vencimentos and not variavel:
-                valores_informados = request.form.getlist('valores_parcelas')
-                if valores_informados:
-                    valores = [dinheiro(valor) for valor in valores_informados]
-                    if len(valores) != quantidade or any(valor <= 0 for valor in valores):
-                        raise ValueError('Informe um valor positivo para cada parcela.')
-                    soma = sum(valores)
-                    if total is not None and total != soma:
-                        raise ValueError('A soma das parcelas deve ser igual ao valor total informado.')
-                    total = dinheiro(soma)
                 if total is None or total < Decimal('.01') * quantidade:
                     raise ValueError('O valor total precisa cobrir pelo menos um centavo por parcela.')
                 base = (total / quantidade).quantize(Decimal('.01'))

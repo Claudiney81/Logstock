@@ -60,15 +60,19 @@ def vencimento_mensal(inicial, deslocamento):
 
 def gerar_parcelas(contrato, vencimentos=None, valores=None, total_variavel=None):
     centavos, sobra = (0, 0)
-    if vencimentos and contrato.modalidade != 'comodato_variavel':
+    if vencimentos and valores is None and contrato.modalidade != 'comodato_variavel':
         centavos, sobra = divmod(int(contrato.valor_total * 100), contrato.quantidade_parcelas)
     for numero in range(1, contrato.quantidade_parcelas + 1):
         valor = contrato.base_mensal
         variavel = contrato.modalidade == 'comodato_variavel'
         if variavel:
             percentual = Decimal('.70') if numero <= 36 else Decimal('.50')
-            valor = (total_variavel * percentual / contrato.quantidade_parcelas
-                     if total_variavel is not None else valor * percentual)
+            if valores is not None:
+                valor = valores[numero - 1] * percentual
+            elif total_variavel is not None:
+                valor = total_variavel * percentual / contrato.quantidade_parcelas
+            else:
+                valor *= percentual
             valor = valor.quantize(Decimal('.01'), rounding=ROUND_HALF_UP)
         elif valores is not None:
             valor = valores[numero - 1]
