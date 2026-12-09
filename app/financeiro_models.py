@@ -3,6 +3,13 @@ from datetime import datetime
 from app.extensions import db
 
 
+class NomeModeloFinanceiro(db.Model):
+    __tablename__ = 'financeiro_nomes_modelos'
+
+    codigo = db.Column(db.String(40), primary_key=True)
+    nome = db.Column(db.String(80), nullable=False, unique=True)
+
+
 class CadastroFinanceiro(db.Model):
     __tablename__ = 'financeiro_cadastros'
     __table_args__ = (db.UniqueConstraint('tipo','nome',name='uq_financeiro_cadastro'),)
@@ -57,6 +64,20 @@ class ContratoFinanceiro(db.Model):
     @property
     def nome_cliente(self):
         return self.cadastro_cliente.nome if self.cadastro_cliente else self.cliente
+
+    @property
+    def codigo_importado(self):
+        return self.codigo.startswith(f'PLANILHA-{self.cliente_id}-')
+
+    @property
+    def tem_referencia_importacao(self):
+        return (self.codigo_importado or self.codigo.startswith(('START-VM-', 'START-COM-'))) and (
+            self.observacao or ''
+        ).startswith(('Importado da aba ', 'Origem: '))
+
+    @property
+    def observacao_comercial(self):
+        return None if self.tem_referencia_importacao else self.observacao
 
 
 class ParcelaFinanceira(db.Model):

@@ -1,0 +1,21 @@
+{% set campo = campo_busca|default('busca') %}
+{% set texto = rotulo_busca|default('Buscar cliente') %}
+{% set opcoes_clientes = sugestoes_clientes() %}
+<div class="{{ classe_busca|default('') }}" data-fin-cliente-busca>
+  <label class="form-label fw-semibold{{ ' visually-hidden' if ocultar_rotulo }}" for="{{ 'cliente_cadastro' if seletor_exportacao else campo }}">{{ texto }}</label>
+  {% if seletor_exportacao %}
+  <select class="form-select" id="cliente_cadastro" name="cliente_id"><option value="">Todos</option>{% for id, nome, documento in opcoes_clientes %}<option value="{{ id }}">{{ nome }}</option>{% endfor %}</select>
+  {% endif %}
+  <div class="position-relative"{% if seletor_exportacao %} data-fin-cliente-campo hidden{% endif %}>
+    <input class="form-control" type="search" id="{{ campo }}"{% if not seletor_exportacao %} name="busca" value="{{ request.args.get('busca', '') }}"{% endif %} autocomplete="off"
+           aria-controls="sugestoes-{{ campo }}" placeholder="{{ placeholder_busca|default('Nome ou CPF/CNPJ') }}">
+    <div id="sugestoes-{{ campo }}" class="position-absolute top-100 start-0 w-100 z-3 mt-1 p-1 border rounded bg-body shadow-sm overflow-auto"
+         style="max-height: 12rem" hidden>
+      {% for id, nome, documento in opcoes_clientes %}
+      <button type="button" class="btn btn-sm btn-light w-100 text-start" data-nome="{{ nome }}"{% if seletor_exportacao %} data-cliente-id="{{ id }}"{% endif %} hidden>
+        {{ nome }}{% if documento %} <small class="text-body-secondary">· {{ documento[-4:] }}</small>{% endif %}
+      </button>
+      {% endfor %}
+    </div>
+  </div>
+</div>

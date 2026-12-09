@@ -5,14 +5,21 @@ from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from app.financeiro_models import ParcelaFinanceira
 from app.utils.datas import hoje_local
 
-MODALIDADES = {
-    'comodato_variavel': 'Comodato',
-    'venda': 'Venda',
-    'manutencao': 'Manutenção',
-    'manutencao_sfv': 'Manutenção SFV',
-    'manutencao_joao': 'Manutenção João',
-    'adequacao': 'Adequação',
+MODELOS_NEGOCIO = {
+    'venda': 'Venda de sistema',
     'venda_avulsa': 'Venda avulsa',
+    'manutencao': 'Manutenção',
+    'comodato_fixo': 'Comodato fixo',
+    'comodato_variavel': 'Comodato variável',
+}
+MODELOS_LEGADOS = {
+    'manutencao_sfv': 'manutencao',
+    'manutencao_joao': 'manutencao',
+    'adequacao': 'manutencao',
+}
+MODALIDADES = {
+    **MODELOS_NEGOCIO,
+    **{antigo: MODELOS_NEGOCIO[atual] for antigo, atual in MODELOS_LEGADOS.items()},
 }
 ZERO = Decimal('0.00')
 FORMAS_PAGAMENTO = ['À vista', 'Parcelado', 'Financiado']
@@ -51,14 +58,24 @@ def vencimento_mensal(inicial, deslocamento):
     return date(ano, mes, min(inicial.day, monthrange(ano, mes)[1]))
 
 
-def gerar_parcelas(contrato):
+def gerar_parcelas(contrato, vencimentos=None, valores=None, total_variavel=None):
+    centavos, sobra = (0, 0)
+    if vencimentos and contrato.modalidade != 'comodato_variavel':
+        centavos, sobra = divmod(int(contrato.valor_total * 100), contrato.quantidade_parcelas)
     for numero in range(1, contrato.quantidade_parcelas + 1):
         valor = contrato.base_mensal
         variavel = contrato.modalidade == 'comodato_variavel'
         if variavel:
-            valor = (valor * (Decimal('.70') if numero <= 36 else Decimal('.50'))).quantize(Decimal('.01'), rounding=ROUND_HALF_UP)
+            percentual = Decimal('.70') if numero <= 36 else Decimal('.50')
+            valor = (total_variavel * percentual / contrato.quantidade_parcelas
+                     if total_variavel is not None else valor * percentual)
+            valor = valor.quantize(Decimal('.01'), rounding=ROUND_HALF_UP)
+        elif valores is not None:
+            valor = valores[numero - 1]
+        elif vencimentos:
+            valor = Decimal(centavos + (numero <= sobra)).scaleb(-2)
         contrato.parcelas.append(ParcelaFinanceira(
-            numero=numero, vencimento=vencimento_mensal(contrato.primeiro_vencimento, numero - 1),
+            numero=numero, vencimento=vencimentos[numero - 1] if vencimentos else vencimento_mensal(contrato.primeiro_vencimento, numero - 1),
             previsao=valor, valor_real=None if variavel else valor,
         ))
 

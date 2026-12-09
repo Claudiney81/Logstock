@@ -1,31 +1,208 @@
 {% extends 'financeiro/base.html' %}
-{% block fin_title %}Novo contrato{% endblock %}
+{% set modalidade = request.form.get('modalidade', request.args.get('modalidade')) %}
+{% set cliente_id = request.form.get('cliente_id', request.args.get('cliente_id')) %}
+{% block fin_title %}Novo lançamento{% endblock %}
+{% block fin_acoes %}
+{% if cliente_id and cliente_id.isdigit() %}
+<a class="btn btn-outline-secondary no-print" href="{{ url_for('financeiro.cliente', cliente_id=cliente_id) }}">Voltar</a>
+{% else %}
+<a class="btn btn-outline-secondary no-print" href="{{ url_for('financeiro.lancamentos') }}">Voltar</a>
+{% endif %}
+{% endblock %}
 {% block fin_content %}
-<p class="fin-muted" data-fin-help>Preencha os dados comerciais da planilha. O contrato gera as parcelas; depois, os valores reais e pagamentos são lançados a cada mês.</p>
-<form method="post" class="fin-panel"><input type="hidden" name="csrf_token" value="{{ financeiro_token() }}">
-<div class="row g-3"><div class="col-12"><label class="form-label" for="cliente_id">Cliente cadastrado</label><select class="form-select" id="cliente_id" name="cliente_id" required><option value="">Selecione o cliente</option>{% for c in clientes %}<option value="{{ c.id }}" {{ 'selected' if request.form.get('cliente_id',request.args.get('cliente_id'))==c.id|string }}>{{ c.nome }}{{ ' · ' + c.documento if c.documento else '' }}</option>{% endfor %}</select>{% if financeiro_permitido('cadastros') %}<a class="small" href="{{ url_for('financeiro.novo_cliente') }}">Cadastrar um novo cliente</a>{% endif %}</div>
-{% for campo,nome in [('codigo','Código do contrato (opcional)'),('fornecedor','Fornecedor do kit'),('forma_pagamento','Forma de pagamento'),('nota_kit','Nº NF (opcional)')] %}
-<div class="col-md-6"><label class="form-label" for="{{ campo }}">{{ nome }}</label><input class="form-control" id="{{ campo }}" name="{{ campo }}" type="text" value="{{ request.form.get(campo,'') }}" maxlength="{{ 160 if campo=='fornecedor' else 80 }}" {% if campo in ['fornecedor','forma_pagamento'] %}list="lista-{{ campo }}"{% endif %}>{% if campo=='codigo' %}<small class="fin-muted" data-fin-help>Se ficar vazio, o sistema gera o código.</small>{% elif campo=='nota_kit' %}<small class="fin-muted" data-fin-help>Nota inicial das parcelas; pode ser ajustada em cada mês.</small>{% elif campo=='fornecedor' %}<small class="fin-muted" data-fin-help>Selecione uma sugestão ou digite um novo fornecedor.</small>{% endif %}</div>{% endfor %}
-<datalist id="lista-fornecedor">{% for nome in fornecedores %}<option value="{{ nome }}">{% endfor %}</datalist><datalist id="lista-forma_pagamento">{% for nome in formas_pagamento %}<option value="{{ nome }}">{% endfor %}</datalist>
-<div class="col-md-6"><label class="form-label" for="modalidade">Modelo de negócio</label><select class="form-select" id="modalidade" name="modalidade" required>{% for valor,nome in modalidades_financeiras.items() %}<option value="{{ valor }}" {{ 'selected' if request.form.get('modalidade') == valor }}>{{ nome }}</option>{% endfor %}</select></div>
-<div class="col-md-3"><label class="form-label" for="quantidade_parcelas">Quantidade de parcelas do contrato</label><input class="form-control" id="quantidade_parcelas" name="quantidade_parcelas" type="number" min="1" max="600" required value="{{ request.form.get('quantidade_parcelas','') }}"></div>
-<div class="col-md-3"><label class="form-label" for="primeiro_vencimento">Primeiro vencimento</label><input class="form-control" id="primeiro_vencimento" name="primeiro_vencimento" type="date" required value="{{ request.form.get('primeiro_vencimento','') }}"></div>
-<div class="col-md-6"><label class="form-label" id="rotulo-base" for="base_mensal">Valor mensal bruto do contrato (R$)</label><input class="form-control" id="base_mensal" name="base_mensal" inputmode="decimal" placeholder="1.800,00" required value="{{ request.form.get('base_mensal','') }}"><small class="fin-muted" id="ajuda-base" data-fin-help>No variável: base para a previsão de 70% / 50%. Nas demais modalidades: valor mensal da parcela.</small></div>
-<div class="col-md-6"><label class="form-label" for="valor_total">Valor total do contrato/serviço (opcional)</label><input class="form-control" id="valor_total" name="valor_total" inputmode="decimal" value="{{ request.form.get('valor_total','') }}"><small class="fin-muted" data-fin-help>Informativo. Não altera nem redistribui as parcelas.</small></div>
-<div class="col-12"><label class="form-label" for="observacao">Observações</label><textarea class="form-control" id="observacao" name="observacao">{{ request.form.get('observacao','') }}</textarea></div>
-</div><div class="alert alert-info mt-4" id="regra-contrato">As parcelas serão geradas mensalmente conforme o prazo do contrato.</div>
-<button class="btn btn-primary" type="submit">Criar contrato e gerar parcelas</button>
+<nav class="fin-panel" aria-labelledby="modelo-negocio">
+  <h2 class="h5" id="modelo-negocio">Modelo de negócio</h2>
+  <div class="d-flex flex-wrap gap-2">
+    {% for tipo, nome in modelos_negocio.items() %}
+    <a class="btn {{ 'btn-primary' if modalidade == tipo else 'btn-outline-primary' }}"
+       href="{{ url_for('financeiro.novo', modalidade=tipo, cliente_id=cliente_id or none) }}"
+       {% if modalidade == tipo %}aria-current="page"{% endif %}>{{ nome }}</a>
+    {% endfor %}
+  </div>
+</nav>
+{% if modalidade in modelos_negocio %}
+<form method="post" class="fin-panel" id="novo-lancamento">
+  <input type="hidden" name="csrf_token" value="{{ financeiro_token() }}">
+  <input type="hidden" name="modalidade" value="{{ modalidade }}">
+  <input type="hidden" name="calendario" value="1">
+  <div class="row g-3">
+    <div class="col-md-5" data-fin-cliente-busca>
+      <label class="form-label" for="cliente_id">Cliente</label>
+      <select class="form-select" id="cliente_id" name="cliente_id" required>
+        <option value="">Selecione</option>
+        {% for c in clientes %}<option value="{{ c.id }}" {{ 'selected' if cliente_id==c.id|string }}>{{ c.nome }}{{ ' · ' + c.documento if c.documento else '' }}</option>{% endfor %}
+      </select>
+      <div class="position-relative" data-fin-cliente-campo hidden>
+        <input class="form-control" id="cliente-busca" type="search" aria-controls="sugestoes-clientes" autocomplete="off">
+        <div id="sugestoes-clientes" class="position-absolute top-100 start-0 w-100 z-3 mt-1 p-1 border rounded bg-body shadow-sm overflow-auto"
+             style="max-height: 12rem" hidden>
+          {% for c in clientes %}
+          <button type="button" class="btn btn-sm btn-light w-100 text-start" data-nome="{{ c.nome }}" data-cliente-id="{{ c.id }}" hidden>
+            {{ c.nome }}{% if c.documento %} <small class="text-body-secondary">· {{ c.documento[-4:] }}</small>{% endif %}
+          </button>
+          {% endfor %}
+        </div>
+      </div>
+    </div>
+    <div class="col-md-4">
+      <label class="form-label" for="fornecedor">Fornecedor</label>
+      <input class="form-control" id="fornecedor" name="fornecedor" list="lista-fornecedor" maxlength="160" value="{{ request.form.get('fornecedor','') }}">
+      <datalist id="lista-fornecedor">{% for nome in fornecedores %}<option value="{{ nome }}">{% endfor %}</datalist>
+    </div>
+    <div class="col-md-3">
+      <label class="form-label" for="nota_kit">NF</label>
+      <input class="form-control" id="nota_kit" name="nota_kit" maxlength="80" value="{{ request.form.get('nota_kit','') }}">
+    </div>
+    <div class="col-md-5">
+      <label class="form-label" for="forma_pagamento">Forma de pagamento</label>
+      <input class="form-control" id="forma_pagamento" name="forma_pagamento" list="lista-forma" maxlength="80" value="{{ request.form.get('forma_pagamento','') }}">
+      <datalist id="lista-forma">{% for nome in formas_pagamento %}<option value="{{ nome }}">{% endfor %}</datalist>
+    </div>
+    <div class="col-md-4" id="campo-total">
+      <label class="form-label" for="valor_total">Valor total (R$)</label>
+      <input class="form-control" id="valor_total" name="valor_total" inputmode="decimal" placeholder="0,00" value="{{ request.form.get('valor_total','') }}">
+      {% if modalidade == 'comodato_variavel' %}
+      <small data-fin-help hidden>O total é dividido pela quantidade de parcelas. Sobre essa base, a previsão é de 70% até a 36ª parcela e 50% a partir da 37ª.</small>
+      {% endif %}
+    </div>
+    <div class="col-md-3">
+      <label class="form-label" for="quantidade_parcelas">Quantidade de parcelas</label>
+      <input class="form-control" id="quantidade_parcelas" name="quantidade_parcelas" type="number" min="1" max="600" required value="{{ request.form.get('quantidade_parcelas',1) }}">
+    </div>
+    <div class="col-12">
+      <label class="form-label" for="observacao">Observação</label>
+      <textarea class="form-control" id="observacao" name="observacao" rows="2">{{ request.form.get('observacao','') }}</textarea>
+    </div>
+  </div>
+  <fieldset class="mt-3" id="calendario" hidden>
+    <legend class="h5">Datas e valores das parcelas</legend>
+    <div class="d-flex flex-wrap gap-2 mb-3">
+      <button type="button" class="btn btn-sm btn-outline-primary" id="datas-mensais">Preencher datas mensais</button>
+      <button type="button" class="btn btn-sm btn-outline-primary" id="recalcular-valores">Dividir valor total</button>
+    </div>
+    <div id="datas" class="row g-3" data-draft-region="vencimentos"></div>
+    <p class="mt-3 mb-0" id="total-parcelas">Soma das parcelas <strong><output id="soma-parcelas"></output></strong> <span class="text-danger" id="diferenca-parcelas" aria-live="polite"></span></p>
+  </fieldset>
+  <button class="btn btn-primary mt-3">Salvar lançamento</button>
 </form>
 <script>
 (() => {
- const modalidade = document.getElementById('modalidade');
- function atualizar() {
-  const variavel = modalidade.value === 'comodato_variavel';
-  document.getElementById('rotulo-base').textContent = modalidade.value.startsWith('comodato_') ? 'Valor mensal bruto do contrato (R$)' : 'Valor da parcela (R$)';
-  document.getElementById('ajuda-base').textContent = variavel ? 'Base da estimativa. O valor final de cada mês será informado após a apuração.' : 'Valor usado para gerar cada parcela do contrato.';
-  document.getElementById('regra-contrato').textContent = variavel ? 'Valor previsto: 70% até a parcela 36 e 50% da parcela 37 até a última, sobre a mesma base original. O valor real mensal fica aguardando apuração após a leitura de consumo.' : 'Parcelas geradas com o valor informado, sem aplicar a regra de 70% / 50% do comodato.';
- }
- modalidade.addEventListener('change',atualizar); atualizar();
+  const form = document.querySelector('#novo-lancamento');
+  const campos = form.elements;
+  const datas = form.querySelector('#datas');
+  const preenchidas = {{ request.form.getlist('vencimentos')|tojson }};
+  const valoresPreenchidos = {{ request.form.getlist('valores_parcelas')|tojson }};
+  const moeda = new Intl.NumberFormat('pt-BR', {style: 'currency', currency: 'BRL'});
+  const formatoValor = new Intl.NumberFormat('pt-BR', {minimumFractionDigits: 2, maximumFractionDigits: 2});
+  const recalcular = form.querySelector('#recalcular-valores');
+  function lerCentavos(valor) {
+    const texto = valor.trim();
+    return Math.round(Number(texto.includes(',') ? texto.replaceAll('.', '').replace(',', '.') : texto) * 100);
+  }
+  function atualizar() {
+    const variavel = campos.modalidade.value === 'comodato_variavel';
+    campos.valor_total.required = variavel;
+    const quantidade = campos.quantidade_parcelas.valueAsNumber;
+    const valor = campos.valor_total.value;
+    const exibir = Number.isInteger(quantidade) && quantidade >= 1 && quantidade <= 600;
+    const calendario = form.querySelector('#calendario');
+    calendario.hidden = !exibir;
+    calendario.disabled = !exibir;
+    if (!exibir) return;
+    while (datas.children.length > quantidade) datas.lastElementChild.remove();
+    while (datas.children.length < quantidade) {
+      const numero = datas.children.length + 1;
+      const linha = document.createElement('div');
+      linha.className = 'col-sm-6 col-lg-3';
+      const label = document.createElement('label');
+      label.className = 'form-label';
+      label.textContent = `Parcela ${numero}`;
+      const input = document.createElement('input');
+      input.type = 'date';
+      input.className = 'form-control';
+      input.name = 'vencimentos';
+      input.id = `vencimento-${numero}`;
+      input.required = true;
+      input.value = preenchidas[numero - 1] || '';
+      label.htmlFor = input.id;
+      linha.append(label, input);
+      datas.append(linha);
+    }
+    const centavos = lerCentavos(valor);
+    const divisor = BigInt(quantidade * 100);
+    recalcular.hidden = variavel;
+    recalcular.disabled = variavel || !(centavos >= quantidade);
+    let soma = 0;
+    for (const [indice, linha] of Array.from(datas.children).entries()) {
+      let campo = linha.querySelector('[name=valores_parcelas]');
+      if (!campo) {
+        const numero = indice + 1;
+        const rotuloValor = document.createElement('label');
+        rotuloValor.className = 'form-label mt-2';
+        rotuloValor.textContent = 'Valor (R$)';
+        rotuloValor.htmlFor = `valor-parcela-${numero}`;
+        const valorParcela = document.createElement('input');
+        valorParcela.className = 'form-control';
+        valorParcela.inputMode = 'decimal';
+        valorParcela.placeholder = '0,00';
+        valorParcela.name = 'valores_parcelas';
+        valorParcela.id = rotuloValor.htmlFor;
+        if (numero <= valoresPreenchidos.length) {
+          valorParcela.value = valoresPreenchidos[numero - 1];
+          valorParcela.dataset.manual = '1';
+        }
+        linha.append(rotuloValor, valorParcela);
+        campo = valorParcela;
+      }
+      const fracao = Math.floor(centavos / quantidade) + (indice < centavos % quantidade ? 1 : 0);
+      const previsto = Number.isSafeInteger(centavos) && centavos > 0
+        ? Number((BigInt(centavos) * (indice < 36 ? 70n : 50n) + divisor / 2n) / divisor)
+        : 0;
+      linha.querySelector('label').textContent = variavel && centavos > 0
+        ? `Parcela ${indice + 1} · ${moeda.format(previsto / 100)} previsto`
+        : `Parcela ${indice + 1}`;
+      campo.hidden = variavel;
+      if (campo.labels[0]) campo.labels[0].hidden = variavel;
+      campo.disabled = variavel;
+      campo.required = !variavel;
+      if (!variavel && !campo.dataset.manual) campo.value = fracao > 0 ? formatoValor.format(fracao / 100) : '';
+      soma += lerCentavos(campo.value) || 0;
+    }
+    form.querySelector('#total-parcelas').hidden = variavel;
+    form.querySelector('#soma-parcelas').textContent = moeda.format(soma / 100);
+    const diferenca = centavos - soma;
+    form.querySelector('#diferenca-parcelas').textContent = !variavel && centavos > 0 && diferenca !== 0
+      ? `(${diferenca > 0 ? 'Faltam' : 'Sobram'} ${moeda.format(Math.abs(diferenca) / 100)})`
+      : '';
+  }
+  recalcular.addEventListener('click', () => {
+    for (const campo of datas.querySelectorAll('[name=valores_parcelas]')) delete campo.dataset.manual;
+    atualizar();
+  });
+  form.querySelector('#datas-mensais').addEventListener('click', () => {
+    const inputs = Array.from(datas.querySelectorAll('[name=vencimentos]'));
+    if (!inputs[0]?.value) {
+      inputs[0]?.focus();
+      return;
+    }
+    const [ano, mes, dia] = inputs[0].value.split('-').map(Number);
+    for (const [indice, input] of inputs.slice(1).entries()) {
+      if (input.value) continue;
+      const ultimo = new Date(0);
+      ultimo.setUTCFullYear(ano, mes + indice + 1, 0);
+      const parteAno = String(ultimo.getUTCFullYear()).padStart(4, '0');
+      const parteMes = String(ultimo.getUTCMonth() + 1).padStart(2, '0');
+      const parteDia = String(Math.min(dia, ultimo.getUTCDate())).padStart(2, '0');
+      input.value = `${parteAno}-${parteMes}-${parteDia}`;
+    }
+  });
+  form.addEventListener('input', evento => {
+    if (evento.target.name === 'valores_parcelas') evento.target.dataset.manual = '1';
+    atualizar();
+  });
+  form.addEventListener('draft:restored', atualizar);
+  atualizar();
 })();
 </script>
+{% endif %}
 {% endblock %}

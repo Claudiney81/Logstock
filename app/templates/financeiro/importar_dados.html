@@ -1,0 +1,49 @@
+{% extends 'financeiro/base.html' %}
+{% block fin_title %}Importar dados{% endblock %}
+{% block fin_acoes %}
+<a class="btn btn-outline-secondary" href="{{ url_for('financeiro.lancamentos') }}">Voltar</a>
+{% endblock %}
+{% block fin_content %}
+<form method="post" enctype="multipart/form-data" class="fin-panel">
+  <input type="hidden" name="csrf_token" value="{{ financeiro_token() }}">
+  <a class="btn btn-outline-primary mb-3" href="{{ url_for('financeiro.modelo_importacao') }}">Baixar planilha modelo</a>
+  <label class="form-label d-block" for="planilha">Planilha preenchida (.xlsx)</label>
+  <input class="form-control" type="file" id="planilha" name="planilha" accept=".xlsx" required>
+  <button class="btn btn-primary mt-3" type="submit">Conferir dados</button>
+</form>
+{% if resultado is defined %}
+<section class="fin-panel">
+  <h2 class="h5">Conferência da importação</h2>
+  <dl class="row mb-0">
+    <dt class="col-8">Total de linhas</dt><dd class="col-4">{{ resultado.total }}</dd>
+    <dt class="col-8">Total de linhas válidas</dt><dd class="col-4">{{ resultado.total - resultado.erros|length }}</dd>
+    <dt class="col-8">Total de linhas com erros</dt><dd class="col-4">{{ resultado.erros|length }}</dd>
+    <dt class="col-8">Valor total dos contratos</dt><dd class="col-4">{{ resultado.totais.contratado|brl }}</dd>
+    <dt class="col-8">Total recebido</dt><dd class="col-4">{{ resultado.totais.recebido|brl }}</dd>
+    <dt class="col-8">Total a receber</dt><dd class="col-4">{{ resultado.totais.aberto|brl }}</dd>
+  </dl>
+  <p class="small fin-muted mb-0">Os totais consideram os contratos sem erros. Sem valor total informado, usa-se a soma das parcelas previstas. O total a receber considera valores reais em aberto.</p>
+  {% if resultado.erros %}
+  <div class="alert alert-danger mt-3" role="alert">Corrija os erros na planilha e envie o arquivo novamente.</div>
+  <div class="table-responsive">
+    <table class="table fin-table">
+      <thead><tr><th scope="col">Aba</th><th scope="col">Linha</th><th scope="col">Erro</th></tr></thead>
+      <tbody>
+        {% for (aba, linha), erro in resultado.erros.items() %}
+        <tr><td>{{ aba }}</td><td>{{ linha }}</td><td>{{ erro }}</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% elif previa %}
+  <form class="mt-3" method="post" enctype="multipart/form-data">
+    <input type="hidden" name="csrf_token" value="{{ financeiro_token() }}">
+    <input type="hidden" name="previa" value="{{ previa }}">
+    <button class="btn btn-primary" type="submit">Confirmar importação</button>
+  </form>
+  {% else %}
+  <p class="alert alert-warning mt-3 mb-0">Preencha ao menos um contrato e suas parcelas para importar.</p>
+  {% endif %}
+</section>
+{% endif %}
+{% endblock %}

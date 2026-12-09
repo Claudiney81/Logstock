@@ -1,0 +1,107 @@
+{% extends 'financeiro/base.html' %}
+{% block fin_title %}Importar lançamentos{% endblock %}
+{% block fin_acoes %}
+<a class="btn btn-outline-secondary no-print" href="{{ url_for('financeiro.cliente', cliente_id=cliente.id) }}">Voltar</a>
+{% endblock %}
+{% block fin_content %}
+<section class="fin-panel">
+  <h2 class="h5">{{ cliente.nome }}</h2>
+  {% if previa %}
+  <a href="{{ url_for('financeiro.importar_lancamentos_cliente', cliente_id=cliente.id) }}">Trocar planilha</a>
+  {% else %}
+  <form method="post" enctype="multipart/form-data" data-draft-off>
+    <input type="hidden" name="csrf_token" value="{{ financeiro_token() }}">
+    <fieldset class="mb-3">
+      <legend class="fs-6">Tipo de lançamento</legend>
+      {% for chave, rotulo in [('vendas', 'Venda e Manutenção'), ('comodatos', 'Comodatos')] %}
+      <div class="form-check">
+        <input class="form-check-input" type="radio" id="tipo-{{ chave }}" name="tipo" value="{{ chave }}"
+               {% if chave in importados %}disabled{% elif tipo == chave or tipo in importados %}checked{% endif %} required>
+        <label class="form-check-label" for="tipo-{{ chave }}">{{ rotulo }}{% if chave in importados %} (já importado){% endif %}</label>
+      </div>
+      {% endfor %}
+    </fieldset>
+    <label for="planilha" class="form-label">Planilha de controle de pagamentos</label>
+    <input id="planilha" name="planilha" class="form-control mb-3" type="file" accept=".xlsx" required>
+    <button class="btn btn-primary" type="submit" {% if importados|length == 2 %}disabled{% endif %}>Conferir lançamentos</button>
+  </form>
+  {% endif %}
+</section>
+{% if grupos is defined %}
+<section class="fin-panel">
+  {% if pendencias %}
+  <h2 class="h5">Pendências na planilha</h2>
+  <ul>{% for pendencia in pendencias %}<li>{{ pendencia }}</li>{% endfor %}</ul>
+  {% elif not grupos %}
+  <p class="mb-0">Nenhum lançamento encontrado para este cliente.</p>
+  {% endif %}
+  {% if grupos %}
+  {% set total_parcelas = grupos|map(attribute='parcelas')|map('length')|sum %}
+  <h2 class="h5">{{ total_parcelas }} {{ 'parcela' if total_parcelas == 1 else 'parcelas' }} em {{ grupos|length }} {{ 'contrato' if grupos|length == 1 else 'contratos' }}</h2>
+  {% for grupo in grupos %}
+  {% set numero_grupo = loop.index %}
+  <section class="border-top pt-3 mb-3">
+  <h3 class="h6">{{ modalidades_financeiras[grupo.dados.modalidade] }} &middot; {{ grupo.parcelas|length }} {{ 'parcela' if grupo.parcelas|length == 1 else 'parcelas' }}</h3>
+  {% if grupo.base_da_previsao %}<p class="small fin-muted">Base mensal {{ grupo.dados.base|float|brl }}, conforme a previsão fixa da coluna J.</p>{% endif %}
+  {% if previa %}
+  <div class="row g-2 mb-2">
+    {% set campo_base = 'base_' ~ numero_grupo %}
+    {% if grupo.dados.modalidade.startswith('comodato_') and (grupo.dados.base is none or request.form.get(campo_base) is not none) %}
+    <div class="col-12">
+      <label class="form-label" for="{{ campo_base }}">Base mensal do contrato (R$)</label>
+      <input class="form-control" id="{{ campo_base }}" name="{{ campo_base }}" form="confirmar-importacao"
+             inputmode="decimal" required value="{{ request.form.get(campo_base, '') }}" aria-describedby="{{ campo_base }}-ajuda">
+      <div class="form-text" id="{{ campo_base }}-ajuda">Base mensal ausente na coluna F.</div>
+    </div>
+    {% endif %}
+    {% for nome, rotulo, limite in [('fornecedor', 'Fornecedor', 160), ('forma_pagamento', 'Forma de pagamento', 80)] %}
+    {% set campo = nome ~ '_' ~ numero_grupo %}
+    <div class="col-md-6">
+      <label class="form-label" for="{{ campo }}">{{ rotulo }}</label>
+      <input class="form-control" id="{{ campo }}" name="{{ campo }}"
+             form="confirmar-importacao" maxlength="{{ limite }}" value="{{ request.form.get(campo, grupo.dados[nome]) }}">
+    </div>
+    {% endfor %}
+  </div>
+  {% endif %}
+  {% set divergencias = grupo.parcelas|selectattr('conferir_recebido')|list %}
+  <details{% if divergencias %} open{% endif %}>
+    <summary>Parcelas{% if divergencias %} · {{ divergencias|length }} com valor recebido a confirmar{% endif %}</summary>
+    <p class="small fin-muted mt-2 mb-0">{{ grupo.aba }} &middot; linhas {{ grupo.inicio }} a {{ grupo.parcelas[-1].linha }}</p>
+    <div class="table-responsive mt-2">
+      <table class="table fin-table">
+        <thead><tr><th>Linha</th><th>Vencimento</th><th>Previsto</th><th>Valor da parcela</th><th>Recebido</th><th>Data do pagamento</th><th>NF</th><th>Observação</th></tr></thead>
+        <tbody>{% for p in grupo.parcelas %}
+        <tr><td>{{ p.linha }}</td><td>{{ p.vencimento.split('-')|reverse|join('/') }}</td>
+          <td>{{ p.previsao|float|brl }}</td><td>{{ p.valor_real|float|brl if p.valor_real is not none else '' }}</td>
+          <td>
+            {% if p.conferir_recebido and previa %}
+              {% set campo_recebido = 'recebido_' ~ numero_grupo ~ '_' ~ p.linha %}
+              <label class="form-label" for="{{ campo_recebido }}">Confirmar recebido (R$)</label>
+              <input class="form-control" id="{{ campo_recebido }}" name="{{ campo_recebido }}"
+                     form="confirmar-importacao" inputmode="decimal" required value="{{ request.form.get(campo_recebido, '') }}">
+              {% if p.valor_auxiliar %}<small>Coluna P do Excel {{ p.valor_auxiliar|float|brl }}</small>{% endif %}
+            {% else %}
+              {{ p.recebido|float|brl if p.recebido is not none else '' }}
+            {% endif %}
+          </td>
+          <td>{{ p.data_pagamento.split('-')|reverse|join('/') if p.data_pagamento else '' }}{% if p.data_pg_origem %}<small>Data em N: {{ p.data_pg_origem }} · P vazia, sem baixa</small>{% endif %}</td>
+          <td>{{ p.nota }}</td><td>{{ p.observacao }}</td></tr>
+        {% endfor %}</tbody>
+      </table>
+    </div>
+  </details>
+  </section>
+  {% endfor %}
+  {% endif %}
+  {% if previa %}
+  <form id="confirmar-importacao" method="post" data-draft-off>
+    <input type="hidden" name="csrf_token" value="{{ financeiro_token() }}">
+    <input type="hidden" name="tipo" value="{{ tipo }}">
+    <input type="hidden" name="previa" value="{{ previa }}">
+    <button class="btn btn-primary" type="submit">Confirmar importação</button>
+  </form>
+  {% endif %}
+</section>
+{% endif %}
+{% endblock %}

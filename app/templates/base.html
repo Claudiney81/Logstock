@@ -120,6 +120,15 @@
         border-top-color: var(--ls-border);
       }
 
+      [aria-labelledby="menuFinanceiro"] .dropdown-header {
+        color: var(--ls-muted);
+      }
+
+      [aria-labelledby="menuFinanceiro"] .dropdown-item.active {
+        color: var(--bs-dropdown-link-active-color);
+        background-color: var(--bs-dropdown-link-active-bg);
+      }
+
       #main-content {
         flex: 1;
         padding: 20px;
@@ -974,13 +983,28 @@
               <i class="bi bi-cash-stack me-1"></i> Financeiro
             </a>
             <ul class="dropdown-menu dropdown-menu-end" aria-labelledby="menuFinanceiro">
-              {% set icones = {'index':'grid','cadastros':'people','contratos':'file-text','lancamentos':'arrow-left-right','consultas':'search','relatorios':'bar-chart'} %}
-              {% for endpoint,nome,permissao in [('index','Painel','consultar'),('cadastros','Cadastros','consultar'),('contratos','Negociações','consultar'),('lancamentos','Lançamentos','consultar'),('consultas','Consultas','consultar'),('relatorios','Relatórios','relatorios')] %}
-              {% set secao = 'cadastros' if request.endpoint in ['financeiro.clientes','financeiro.cliente','financeiro.novo_cliente','financeiro.editar_cliente','financeiro.cadastro_auxiliar','financeiro.editar_cadastro_auxiliar'] else ('lancamentos' if request.endpoint=='financeiro.lancamento' else ('contratos' if request.endpoint in ['financeiro.contrato','financeiro.novo','financeiro.novo_registro'] else (request.endpoint or '').split('.')[-1])) %}
-              {% if financeiro_permitido(permissao) %}
-              <li><a class="dropdown-item{% if request.blueprint == 'financeiro' and secao == endpoint %} active{% endif %}" href="{{ url_for('financeiro.'+endpoint) }}" target="_blank" rel="noopener"{% if request.blueprint == 'financeiro' and secao == endpoint %} aria-current="page"{% endif %}><i class="bi bi-{{ icones[endpoint] }} me-2" aria-hidden="true"></i>{{ nome }}</a></li>
+              {% set pagina = request.endpoint %}
+              {% set em_lancamentos = pagina in ['financeiro.index','financeiro.lancamentos','financeiro.lancamento','financeiro.contrato','financeiro.quitar','financeiro.renegociar','financeiro.importar_dados'] %}
+              {% set em_clientes = pagina in ['financeiro.clientes','financeiro.cliente','financeiro.novo_cliente','financeiro.editar_cliente','financeiro.importar_clientes','financeiro.importar_lancamentos_cliente'] %}
+              <li><a class="dropdown-item{{ ' active' if em_lancamentos }}" href="{{ url_for('financeiro.lancamentos') }}"{% if em_lancamentos %} aria-current="page"{% endif %}><i class="bi bi-arrow-left-right me-2" aria-hidden="true"></i>Contratos e pagamentos</a></li>
+              {% if financeiro_permitido('contratos') %}
+              <li><a class="dropdown-item{{ ' active' if pagina == 'financeiro.novo' }}" href="{{ url_for('financeiro.novo') }}"{% if pagina == 'financeiro.novo' %} aria-current="page"{% endif %}><i class="bi bi-plus-circle me-2" aria-hidden="true"></i>Novo lançamento</a></li>
               {% endif %}
+              {% if financeiro_permitido('relatorios') %}
+              <li><hr class="dropdown-divider"></li>
+              {% set em_relatorios = pagina in ['financeiro.relatorios', 'financeiro.painel_relatorios'] %}
+              <li><a class="dropdown-item{{ ' active' if em_relatorios }}" href="{{ url_for('financeiro.relatorios', quadro='completo', visao='detalhado') }}"{% if em_relatorios %} aria-current="page"{% endif %}><i class="bi bi-bar-chart me-2" aria-hidden="true"></i>Relatórios</a></li>
+              {% endif %}
+              <li><hr class="dropdown-divider"></li>
+              <li><h2 class="dropdown-header">Cadastros</h2></li>
+              <li><a class="dropdown-item{{ ' active' if em_clientes }}" href="{{ url_for('financeiro.clientes') }}"{% if em_clientes %} aria-current="page"{% endif %}><i class="bi bi-people me-2" aria-hidden="true"></i>Clientes</a></li>
+              {% if financeiro_permitido('cadastros') %}
+              {% for tipo, nome, icone in [('fornecedores','Fornecedores','truck'),('formas_pagamento','Formas de pagamento','credit-card')] %}
+              {% set cadastro_ativo = pagina == 'financeiro.cadastro_auxiliar' and request.view_args.get('tipo') == tipo %}
+              <li><a class="dropdown-item{{ ' active' if cadastro_ativo }}" href="{{ url_for('financeiro.cadastro_auxiliar', tipo=tipo) }}"{% if cadastro_ativo %} aria-current="page"{% endif %}><i class="bi bi-{{ icone }} me-2" aria-hidden="true"></i>{{ nome }}</a></li>
               {% endfor %}
+              <li><a class="dropdown-item{{ ' active' if pagina == 'financeiro.editar_modelos_negocio' }}" href="{{ url_for('financeiro.editar_modelos_negocio') }}"{% if pagina == 'financeiro.editar_modelos_negocio' %} aria-current="page"{% endif %}><i class="bi bi-tags me-2" aria-hidden="true"></i>Modelos de negócio</a></li>
+              {% endif %}
             </ul>
           </li>
           {% elif current_user.is_authenticated and config.FINANCEIRO_HABILITADO %}
@@ -1127,7 +1151,7 @@
         document.title = tituloPagina.textContent.trim() + " | LogiStock";
       }
 
-      document.querySelectorAll("#menuModulos .dropdown-item[href]").forEach(function(link) {
+      document.querySelectorAll('#menuModulos .dropdown-item[href], [aria-labelledby="menuFinanceiro"] .dropdown-item[href]').forEach(function(link) {
         if (link.getAttribute("href") && link.getAttribute("href") !== "#") {
           link.setAttribute("target", "_blank");
           link.setAttribute("rel", "noopener");

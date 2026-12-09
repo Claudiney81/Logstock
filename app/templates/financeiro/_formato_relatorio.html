@@ -1,0 +1,7 @@
+<div class="col-sm-6 col-lg-auto">
+  <label class="form-label fw-semibold" for="visao">Formato do relatório</label>
+  <select class="form-select" id="visao" name="visao">
+    <option value="detalhado"{% if visao_atual == 'detalhado' %} selected{% endif %}>Analítico</option>
+    <option value="resumo"{% if visao_atual == 'resumo' %} selected{% endif %}>Sintético</option>
+  </select>
+</div>
