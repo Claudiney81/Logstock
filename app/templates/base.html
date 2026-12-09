@@ -120,6 +120,15 @@
         border-top-color: var(--ls-border);
       }
 
+      [aria-labelledby="menuFinanceiro"] .dropdown-header {
+        color: var(--ls-muted);
+      }
+
+      [aria-labelledby="menuFinanceiro"] .dropdown-item.active {
+        color: var(--bs-dropdown-link-active-color);
+        background-color: var(--bs-dropdown-link-active-bg);
+      }
+
       #main-content {
         flex: 1;
         padding: 20px;
@@ -1140,7 +1149,7 @@
         document.title = tituloPagina.textContent.trim() + " | LogiStock";
       }
 
-      document.querySelectorAll("#menuModulos .dropdown-item[href]").forEach(function(link) {
+      document.querySelectorAll('#menuModulos .dropdown-item[href], [aria-labelledby="menuFinanceiro"] .dropdown-item[href]').forEach(function(link) {
         if (link.getAttribute("href") && link.getAttribute("href") !== "#") {
           link.setAttribute("target", "_blank");
           link.setAttribute("rel", "noopener");

@@ -126,7 +126,7 @@ def seed_demo_financeiro(today):
 
     for number, (name, model, amount) in enumerate((
         ('Cliente Exemplo Solar', 'venda', 1200),
-        ('Cliente Exemplo Manuten??o', 'manutencao', 350),
+        ('Cliente Exemplo Manutenção', 'manutencao', 350),
         ('Cliente Exemplo Energia', 'comodato_fixo', 610),
     ), 1):
         customer = ClienteFinanceiro(nome=name, criado_por=author.id)
