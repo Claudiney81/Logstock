@@ -1,0 +1,173 @@
+{% extends 'financeiro/base.html' %}
+{% from 'financeiro/_situacao.html' import aviso with context %}
+{% set acao = request.args.get('acao') %}
+{% block fin_title %}{{ {'receber':'Registrar pagamento','editar':'Editar parcela'}.get(acao,'Detalhes da parcela') }}{% endblock %}
+{% block fin_content %}
+<div class="fin-panel">
+  <h2 class="h5">{{ p.contrato.nome_cliente }}</h2>
+  <p class="mb-2">{{ modalidades_financeiras[p.contrato.modalidade] }} · Parcela {{ p.numero }} · Vence em {{ p.vencimento.strftime('%d/%m/%Y') }}</p>
+  {% if p.contrato.fornecedor %}<p class="mb-1">Fornecedor · {{ p.contrato.fornecedor }}</p>{% endif %}
+  {% if p.contrato.forma_pagamento %}<p class="mb-1">Forma de pagamento · {{ p.contrato.forma_pagamento }}</p>{% endif %}
+  {% if p.nota_kit and acao != 'editar' %}<p class="mb-1">NF {{ p.nota_kit|numero_nf }}</p>{% endif %}
+  {% if p.observacao %}<p class="mb-1">Observação · {{ p.observacao }}</p>{% endif %}
+  <strong>{{ p.valor_real|brl if p.valor_real is not none else 'Valor a apurar' }}</strong> {{ aviso(p) }}
+  {% for r in p.recebimentos %}<p class="mb-0">Recebido {{ r.valor|brl }} em {{ r.data_pagamento.strftime('%d/%m/%Y') }}</p>{% endfor %}
+</div>
+{% if financeiro_permitido('apurar') %}
+<details class="fin-panel" id="observacao-parcela"{% if acao == 'observacao' %} open{% endif %}>
+  <summary>Editar observação</summary>
+  <form method="post" action="{{ url_for('financeiro.editar_observacao_parcela', parcela_id=p.id) }}" class="mt-3" data-draft-off>
+    <input type="hidden" name="csrf_token" value="{{ financeiro_token() }}">
+    <input type="hidden" name="versao" value="{{ p.versao }}">
+    <label class="form-label" for="observacao_parcela">Observação da parcela</label>
+    <textarea class="form-control" id="observacao_parcela" name="observacao_parcela" rows="3">{{ p.observacao or '' }}</textarea>
+    <button class="btn btn-primary mt-3" type="submit">Salvar observação</button>
+  </form>
+</details>
+{% endif %}
+{% if p.recebimentos and financeiro_permitido('receber') %}
+<details class="fin-panel">
+  <summary>Editar data do pagamento</summary>
+  <form method="post" action="{{ url_for('financeiro.editar_data_pagamento', parcela_id=p.id) }}" class="mt-3" data-draft-off>
+    <input type="hidden" name="csrf_token" value="{{ financeiro_token() }}">
+    <input type="hidden" name="versao" value="{{ p.versao }}">
+    <div class="d-flex flex-wrap gap-2 align-items-end">
+      <div>
+        <label class="form-label" for="data_pagamento_editada">Data do pagamento</label>
+        <input class="form-control" type="date" id="data_pagamento_editada" name="data_pagamento"
+               value="{{ p.recebimentos[0].data_pagamento.isoformat() }}" max="{{ hoje_local().isoformat() }}" required>
+      </div>
+      <button class="btn btn-primary" type="submit">Salvar data</button>
+    </div>
+  </form>
+</details>
+{% endif %}
+{% if not p.recebimentos and acao != 'receber' and financeiro_permitido('apurar') %}
+<form method="post" action="{{ url_for('financeiro.apurar',parcela_id=p.id) }}" class="fin-panel" data-draft-off>
+  <input type="hidden" name="csrf_token" value="{{ financeiro_token() }}">
+  <input type="hidden" name="versao" value="{{ p.versao }}">
+  <input type="hidden" name="destino" value="lancamento">
+  <div class="row g-3">
+    <div class="col-md-4"><label class="form-label" for="valor_real">Valor da parcela (R$)</label><input class="form-control" id="valor_real" name="valor_real" inputmode="decimal" value="{{ p.valor_real if p.valor_real is not none else '' }}"></div>
+    <div class="col-md-4"><label class="form-label" for="vencimento">Vencimento</label><input class="form-control" id="vencimento" name="vencimento" type="date" required value="{{ p.vencimento.isoformat() }}"></div>
+    <div class="col-md-4"><label class="form-label" for="nota_kit">NF</label><input class="form-control" id="nota_kit" name="nota_kit" maxlength="80" value="{{ p.nota_kit or '' }}"></div>
+    <div class="col-12"><label class="form-label" for="observacao">Motivo da alteração</label><input class="form-control" id="observacao" name="observacao" {{ 'required' if p.valor_real is not none }}></div>
+  </div>
+  <button class="btn btn-primary mt-3">Salvar parcela</button>
+  {% if p.valor_real is none and financeiro_permitido('receber') %}<button class="btn btn-outline-primary mt-3" name="proximo" value="receber">Salvar e registrar pagamento</button>{% endif %}
+</form>
+{% endif %}
+{% if not p.recebimentos and acao != 'editar' and financeiro_permitido('receber') %}
+<form method="post" action="{{ url_for('financeiro.receber',parcela_id=p.id) }}" class="fin-panel" id="pagamento" data-draft-off>
+  <input type="hidden" name="csrf_token" value="{{ financeiro_token() }}">
+  <input type="hidden" name="versao" value="{{ p.versao }}">
+  <input type="hidden" name="destino" value="lancamento">
+  {% if p.valor_real is none %}
+    <a href="{{ url_for('financeiro.lancamento', parcela_id=p.id, acao='editar') }}">Informe o valor da parcela antes de registrar o pagamento</a>
+  {% else %}
+  <div class="row g-3">
+    <div class="col-md-6"><label class="form-label" for="valor">Valor recebido (R$)</label><input class="form-control" id="valor" name="valor" value="{{ p.valor_real }}" inputmode="decimal" required></div>
+    <div class="col-md-6"><label class="form-label" for="data_pagamento">Data do pagamento</label><input class="form-control" id="data_pagamento" name="data_pagamento" type="date" max="{{ hoje_local().isoformat() }}" value="{{ hoje_local().isoformat() }}" required></div>
+  </div>
+  {% if seguintes %}
+  <details class="mt-3">
+    <summary>Reagendar parcelas seguintes</summary>
+    <button type="button" class="btn btn-sm btn-outline-primary my-2" id="adiar-parcelas">Adiar parcelas seguintes em 1 mês</button>
+    <div class="table-responsive"><table class="table fin-table mb-0">
+      <thead><tr><th>Parcela</th><th>Vencimento atual</th><th>Novo vencimento</th></tr></thead>
+      <tbody>{% for seguinte in seguintes %}
+      <tr><td>{{ seguinte.numero }}<input type="hidden" name="versao_{{ seguinte.id }}" value="{{ seguinte.versao }}"></td>
+      <td>{{ seguinte.vencimento.strftime('%d/%m/%Y') }}</td>
+      <td><input class="form-control" type="date" name="vencimento_{{ seguinte.id }}" aria-label="Vencimento da parcela {{ seguinte.numero }}" value="{{ seguinte.vencimento.isoformat() }}" required></td></tr>
+      {% endfor %}</tbody>
+    </table></div>
+  </details>
+  {% endif %}
+  <p class="form-text mt-2" id="aviso-acrescimo" role="status" hidden></p>
+  <fieldset class="my-3" id="destino-diferenca" hidden>
+    <legend class="fs-6">O que fazer com a diferença de <output id="diferenca"></output>?</legend>
+    <div class="form-check">
+      <input class="form-check-input" type="radio" name="destino_saldo" id="transferir-saldo" value="transferir" checked disabled>
+      <label class="form-check-label" for="transferir-saldo">Transferir para o fim do contrato</label>
+    </div>
+    {% if seguintes and seguintes[0].valor_real is not none %}
+    <input type="hidden" name="parcela_saldo" value="{{ seguintes[0].id }}">
+    <div class="form-check">
+      <input class="form-check-input" type="radio" name="destino_saldo" id="somar-na-seguinte" value="seguinte" disabled>
+      <label class="form-check-label" for="somar-na-seguinte">Somar à próxima parcela em aberto ({{ seguintes[0].numero }})</label>
+    </div>
+    <p class="form-text" id="novo-valor-seguinte" hidden>Novo valor da próxima parcela <output></output></p>
+    {% elif seguintes %}
+    <p class="form-text">A próxima parcela aguarda consumo. Informe o valor dela antes de somar a diferença.</p>
+    {% endif %}
+    <div class="form-check">
+      <input class="form-check-input" type="radio" name="destino_saldo" id="encerrar-parcela" value="encerrar" disabled>
+      <label class="form-check-label" for="encerrar-parcela">Encerrar a parcela pelo valor recebido</label>
+    </div>
+  </fieldset>
+  <div class="my-3" id="campo-saldo" hidden>
+    <label class="form-label" for="vencimento_saldo">Vencimento da nova parcela · Saldo de <output id="saldo"></output></label>
+    <input class="form-control" type="date" id="vencimento_saldo" name="vencimento_saldo" disabled>
+  </div>
+  <button class="btn btn-success mt-3">Confirmar pagamento</button>
+  <script>
+  (() => {
+    const valor = document.querySelector('#valor');
+    const campo = document.querySelector('#campo-saldo');
+    const vencimento = document.querySelector('#vencimento_saldo');
+    const destino = document.querySelector('#destino-diferenca');
+    const opcoes = destino.querySelectorAll('input[type=radio]');
+    const somarNaSeguinte = document.querySelector('#somar-na-seguinte');
+    const novoValorSeguinte = document.querySelector('#novo-valor-seguinte');
+    const valorSeguinte = Number({{ (seguintes[0].valor_real|string if seguintes and seguintes[0].valor_real is not none else '0')|tojson }});
+    const transferirSaldo = document.querySelector('#transferir-saldo');
+    const avisoAcrescimo = document.querySelector('#aviso-acrescimo');
+    const total = Number({{ (p.valor_real|string)|tojson }});
+    const moeda = new Intl.NumberFormat('pt-BR', {style: 'currency', currency: 'BRL'});
+    const botaoAdiar = document.querySelector('#adiar-parcelas');
+    botaoAdiar?.addEventListener('click', () => {
+      for (const data of document.querySelectorAll('#pagamento input[type=date][name^=vencimento_]:not(#vencimento_saldo)')) {
+        const [ano, mes, dia] = data.defaultValue.split('-').map(Number);
+        const ultimoDia = new Date(0);
+        ultimoDia.setUTCFullYear(ano, mes + 1, 0);
+        if (ultimoDia.getUTCFullYear() > 9999) continue;
+        data.value = ultimoDia.toISOString().slice(0, 8) + String(Math.min(dia, ultimoDia.getUTCDate())).padStart(2, '0');
+      }
+    });
+    function atualizar() {
+      const texto = valor.value.trim();
+      const recebido = Number(texto.includes(',') ? texto.replaceAll('.', '').replace(',', '.') : texto);
+      const restante = Math.round((total - recebido) * 100) / 100;
+      const parcial = recebido > 0 && restante > 0;
+      const transferir = parcial && transferirSaldo.checked;
+      destino.hidden = !parcial;
+      if (novoValorSeguinte) {
+        novoValorSeguinte.hidden = !(parcial && somarNaSeguinte.checked);
+        novoValorSeguinte.querySelector('output').textContent = moeda.format(valorSeguinte + restante);
+      }
+      for (const opcao of opcoes) opcao.disabled = !parcial;
+      destino.querySelector('output').textContent = moeda.format(restante);
+      avisoAcrescimo.hidden = !(restante < 0);
+      avisoAcrescimo.textContent = restante < 0
+        ? 'A parcela será encerrada com ' + moeda.format(-restante) + ' a mais no recebimento.'
+        : '';
+      campo.hidden = !transferir;
+      vencimento.disabled = !transferir;
+      vencimento.required = transferir;
+      campo.querySelector('output').textContent = moeda.format(restante);
+    }
+    valor.addEventListener('input', atualizar);
+    destino.addEventListener('change', atualizar);
+    atualizar();
+  })();
+  </script>
+  {% endif %}
+</form>
+{% endif %}
+{% if eventos %}
+<details class="fin-panel"><summary>Histórico da parcela</summary>
+  <ul class="mt-3 mb-0">{% for e in eventos %}<li>{{ e.criado_em|horario_local }} · Registrado por {{ e.autor.nome if e.autor else 'Sistema' }} · {{ e.detalhe|detalhe_financeiro }}</li>{% endfor %}</ul>
+</details>
+{% endif %}
+<a class="btn btn-outline-secondary" href="{{ url_for('financeiro.lancamentos',contrato_id=p.contrato_id) }}">Voltar</a>
+{% endblock %}

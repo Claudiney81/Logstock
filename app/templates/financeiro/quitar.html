@@ -1,0 +1,24 @@
+{% extends 'financeiro/base.html' %}
+{% block fin_title %}Registrar pagamento do contrato{% endblock %}
+{% block fin_content %}
+<form method="post" class="fin-panel" data-draft-off>
+  <input type="hidden" name="csrf_token" value="{{ financeiro_token() }}">
+  <input type="hidden" name="versoes" value="{{ versoes }}">
+  <h2 class="h5">{{ contrato.nome_cliente }} · {{ contrato.codigo }}</h2>
+  {% if abertas %}
+  <table class="table fin-table"><thead><tr><th>Parcela</th><th>Vencimento</th><th>Saldo</th></tr></thead>
+  <tbody>{% for p in abertas %}<tr><td>{{ p.numero }}</td><td>{{ p.vencimento.strftime('%d/%m/%Y') }}</td><td>{{ p.valor_real|brl if p.valor_real is not none else 'A apurar' }}</td></tr>{% endfor %}</tbody></table>
+  {% endif %}
+  {% if pendente %}<p>Informe o valor final das parcelas pendentes antes da quitação.</p>
+  {% elif abertas %}
+  <p>Total a receber <strong>{{ total|brl }}</strong></p>
+  <label class="form-label" for="valor">Valor recebido (R$)</label>
+  <input class="form-control mb-2" id="valor" name="valor" inputmode="decimal" value="{{ total }}" required aria-describedby="valor-ajuda">
+  <p class="form-text" id="valor-ajuda">Um pagamento parcial cobre as parcelas por ordem de vencimento. Se sobrar parte de uma parcela, a diferença vai para o mês seguinte ao último vencimento do contrato.</p>
+  <label class="form-label" for="data_pagamento">Data do pagamento</label>
+  <input class="form-control mb-3" id="data_pagamento" name="data_pagamento" type="date" max="{{ hoje_local().isoformat() }}" value="{{ hoje_local().isoformat() }}" required>
+  <button class="btn btn-success">Confirmar pagamento</button>
+  {% else %}<p>O saldo está quitado.</p>{% endif %}
+  <a class="btn btn-outline-secondary" href="{{ url_for('financeiro.lancamentos',contrato_id=contrato.id) }}">Voltar</a>
+</form>
+{% endblock %}

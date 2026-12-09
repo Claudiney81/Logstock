@@ -1,0 +1,17 @@
+{% extends 'financeiro/base.html' %}
+{% block fin_title %}Modelos de negócio{% endblock %}
+{% block fin_content %}
+<section class="fin-panel">
+  {% for codigo, nome in nomes.items() %}
+  <form method="post" class="row g-2 align-items-end{% if not loop.last %} mb-3{% endif %}" data-draft-off>
+    <input type="hidden" name="csrf_token" value="{{ financeiro_token() }}">
+    <input type="hidden" name="codigo" value="{{ codigo }}">
+    <div class="col-sm-8 col-lg-5">
+      <label class="form-label" for="modelo-{{ codigo }}">{{ nome }}</label>
+      <input class="form-control" id="modelo-{{ codigo }}" name="nome" value="{{ nome }}" maxlength="80" required>
+    </div>
+    <div class="col-auto"><button class="btn btn-outline-primary">Salvar</button></div>
+  </form>
+  {% endfor %}
+</section>
+{% endblock %}

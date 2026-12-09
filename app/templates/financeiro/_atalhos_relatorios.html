@@ -1,0 +1,9 @@
+<nav class="fin-panel d-flex flex-wrap gap-2 no-print" aria-label="Relatórios financeiros">
+  {% set quadro_atual = request.args.get('quadro') %}
+  {% for chave, modelo in [('completo', none), ('venda_sistema', 'venda'), ('venda_avulsa', 'venda_avulsa'), ('manutencao', 'manutencao'), ('comodato_fixo', 'comodato_fixo'), ('comodato_variavel', 'comodato_variavel')] %}
+    {% set ativo = quadro_atual == chave %}
+    {% set destino = url_for('financeiro.relatorios', quadro=chave, visao='detalhado', inicio=request.args.get('inicio'), fim=request.args.get('fim')) if chave == 'completo'
+      else url_for('financeiro.painel_relatorios', quadro=chave, inicio=request.args.get('inicio'), fim=request.args.get('fim')) %}
+    <a class="btn {{ 'btn-primary' if ativo else 'btn-outline-primary' }}" href="{{ destino }}"{% if ativo %} aria-current="page"{% endif %}>{{ modelos_negocio[modelo] if modelo else 'Geral' }}</a>
+  {% endfor %}
+</nav>

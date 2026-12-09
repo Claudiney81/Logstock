@@ -1,0 +1,16 @@
+{% macro aviso(parcela) -%}
+{% set dias = (parcela.vencimento - hoje_local()).days %}
+{% if parcela.recebimentos %}
+{% set atraso = (parcela.recebimentos[0].data_pagamento - parcela.vencimento).days %}
+<span class="fin-status fin-paid">{{ 'Pago em atraso (' ~ atraso ~ (' dia)' if atraso == 1 else ' dias)') if atraso > 0 else 'Pago' }}</span>
+{% else %}
+{% if parcela.valor_real is none %}<div class="small fin-muted mb-1">Aguardando medição</div>{% endif %}
+{% if dias < 0 %}
+<span class="fin-status fin-overdue">{{ 'Vencimento há' if parcela.valor_real is none else 'Atrasada há' }} {{ -dias }} {{ 'dia' if dias == -1 else 'dias' }}</span>
+{% elif dias == 0 %}
+<span class="fin-status fin-today">Vence hoje</span>
+{% else %}
+<span class="fin-status fin-upcoming">Vence em {{ dias }} {{ 'dia' if dias == 1 else 'dias' }}</span>
+{% endif %}
+{% endif %}
+{%- endmacro %}

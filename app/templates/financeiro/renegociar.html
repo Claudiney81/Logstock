@@ -1,0 +1,68 @@
+{% extends 'financeiro/base.html' %}
+{% block fin_title %}Renegociar{% endblock %}
+{% block fin_content %}
+<form method="post" class="fin-panel" data-draft-off id="renegociacao">
+  <input type="hidden" name="csrf_token" value="{{ financeiro_token() }}">
+  <input type="hidden" name="versoes" value="{{ versoes }}">
+  <h2 class="h5">{{ contrato.nome_cliente }} · {{ contrato.codigo }}</h2>
+  {% if pendente %}<p>Informe o valor final das parcelas pendentes antes de renegociar.</p>
+  {% elif abertas %}
+  <p>Saldo em aberto <strong>{{ total|brl }}</strong></p>
+  <div class="table-responsive">
+    <table class="table fin-table">
+      <thead><tr><th>Parcela</th><th>Valor (R$)</th><th>Vencimento</th></tr></thead>
+      <tbody>{% for valor, data in linhas %}
+        <tr><th scope="row">{{ abertas[loop.index0].numero if loop.index0 < abertas|length else 'Nova' }}</th>
+        <td><input class="form-control" name="valor" inputmode="decimal" aria-label="Valor da parcela {{ loop.index }}" value="{{ valor }}" required></td>
+        <td><input class="form-control" name="vencimento" type="date" aria-label="Vencimento da parcela {{ loop.index }}" value="{{ data }}" required></td></tr>
+      {% endfor %}</tbody>
+    </table>
+  </div>
+  <p>Soma das parcelas <output id="soma" aria-live="polite"></output></p>
+  <button type="button" id="adicionar-parcela" class="btn btn-outline-primary">Adicionar parcela</button>
+  <button type="button" id="remover-parcela" class="btn btn-outline-secondary">Remover última parcela</button>
+  <button class="btn btn-primary">Salvar renegociação</button>
+  <template id="nova-parcela">
+    <tr><th scope="row">Nova</th>
+    <td><input class="form-control" name="valor" inputmode="decimal" required></td>
+    <td><input class="form-control" name="vencimento" type="date" required></td></tr>
+  </template>
+  <script>
+  (() => {
+    const form = document.querySelector('#renegociacao');
+    const tabela = form.querySelector('tbody');
+    const soma = form.querySelector('#soma');
+    const moeda = new Intl.NumberFormat('pt-BR', {style: 'currency', currency: 'BRL'});
+    const botao = form.querySelector('#adicionar-parcela');
+    const remover = form.querySelector('#remover-parcela');
+    function atualizar() {
+      let centavos = 0;
+      for (const campo of form.querySelectorAll('[name=valor]')) {
+        const texto = campo.value.trim();
+        const valor = Number(texto.includes(',') ? texto.replaceAll('.', '').replace(',', '.') : texto);
+        if (Number.isFinite(valor)) centavos += Math.round(valor * 100);
+      }
+      soma.textContent = moeda.format(centavos / 100);
+      botao.disabled = tabela.rows.length >= 600;
+      remover.disabled = tabela.rows.length <= 1;
+    }
+    form.addEventListener('input', atualizar);
+    botao.addEventListener('click', () => {
+      const nova = form.querySelector('#nova-parcela').content.cloneNode(true);
+      nova.querySelector('[name=valor]').setAttribute('aria-label', 'Valor da parcela nova');
+      nova.querySelector('[name=vencimento]').setAttribute('aria-label', 'Vencimento da parcela nova');
+      tabela.append(nova);
+      tabela.lastElementChild.querySelector('input').focus();
+      atualizar();
+    });
+    remover.addEventListener('click', () => {
+      if (tabela.rows.length > 1) tabela.lastElementChild.remove();
+      atualizar();
+    });
+    atualizar();
+  })();
+  </script>
+  {% else %}<p>O contrato está quitado.</p>{% endif %}
+  <a class="btn btn-outline-secondary" href="{{ url_for('financeiro.lancamentos',contrato_id=contrato.id) }}">Voltar</a>
+</form>
+{% endblock %}

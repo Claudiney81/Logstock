@@ -13,7 +13,7 @@
 
     <!-- Bootstrap 5 e ícones -->
     <link
-      href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css"
+      href="{{ url_for('static', filename='vendor/bootstrap-5.3.0.min.css') if request.blueprint in ['financeiro'] else 'https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css' }}"
       rel="stylesheet"
     />
     <link
@@ -383,6 +383,7 @@
 
     <div class="collapse navbar-collapse" id="navbarNav">
       <ul class="navbar-nav me-auto" id="menuModulos">
+          {% if current_user.perfil != 'financeiro' %}
 
             <!-- Gestão de Estoque -->
           <li class="nav-item dropdown">
@@ -927,6 +928,15 @@
                 </li>
               </ul>
             </li>
+          {% else %}
+            {% for titulo in ['Gestão de Estoque', 'Nota Fiscal', 'Movimentação de Estoque', 'Empresas / Parceiros', 'Gestão de Frota', 'Técnicos', 'Requisição Mobile', 'Ferramentas & EPIs', 'Validação de Baixas'] %}
+            <li class="nav-item">
+              <span class="nav-link opacity-50" aria-disabled="true" title="Sem permissão de acesso para o perfil Financeiro" style="cursor:not-allowed; white-space:nowrap;">
+                <i class="bi bi-lock-fill me-1" aria-hidden="true"></i>{{ titulo }}
+              </span>
+            </li>
+            {% endfor %}
+          {% endif %}
           </ul>
 
           <ul class="navbar-nav align-items-center ms-auto">
@@ -955,6 +965,43 @@
   </ul>
 </li>
 {% endif %}
+          {% if financeiro_permitido('consultar') %}
+          <li class="nav-item dropdown">
+            <a class="nav-link dropdown-toggle" href="#" id="menuFinanceiro" role="button" data-bs-toggle="dropdown" aria-expanded="false">
+              <i class="bi bi-cash-stack me-1"></i> Financeiro
+            </a>
+            <ul class="dropdown-menu dropdown-menu-end" aria-labelledby="menuFinanceiro">
+              {% set pagina = request.endpoint %}
+              {% set em_lancamentos = pagina in ['financeiro.index','financeiro.lancamentos','financeiro.lancamento','financeiro.contrato','financeiro.quitar','financeiro.renegociar','financeiro.importar_dados'] %}
+              {% set em_clientes = pagina in ['financeiro.clientes','financeiro.cliente','financeiro.novo_cliente','financeiro.editar_cliente','financeiro.importar_clientes','financeiro.importar_lancamentos_cliente'] %}
+              <li><a class="dropdown-item{{ ' active' if em_lancamentos }}" href="{{ url_for('financeiro.lancamentos') }}"{% if em_lancamentos %} aria-current="page"{% endif %}><i class="bi bi-arrow-left-right me-2" aria-hidden="true"></i>Contratos e pagamentos</a></li>
+              {% if financeiro_permitido('contratos') %}
+              <li><a class="dropdown-item{{ ' active' if pagina == 'financeiro.novo' }}" href="{{ url_for('financeiro.novo') }}"{% if pagina == 'financeiro.novo' %} aria-current="page"{% endif %}><i class="bi bi-plus-circle me-2" aria-hidden="true"></i>Novo lançamento</a></li>
+              {% endif %}
+              {% if financeiro_permitido('relatorios') %}
+              <li><hr class="dropdown-divider"></li>
+              {% set em_relatorios = pagina in ['financeiro.relatorios', 'financeiro.painel_relatorios'] %}
+              <li><a class="dropdown-item{{ ' active' if em_relatorios }}" href="{{ url_for('financeiro.relatorios', quadro='completo', visao='detalhado') }}"{% if em_relatorios %} aria-current="page"{% endif %}><i class="bi bi-bar-chart me-2" aria-hidden="true"></i>Relatórios</a></li>
+              {% endif %}
+              <li><hr class="dropdown-divider"></li>
+              <li><h2 class="dropdown-header">Cadastros</h2></li>
+              <li><a class="dropdown-item{{ ' active' if em_clientes }}" href="{{ url_for('financeiro.clientes') }}"{% if em_clientes %} aria-current="page"{% endif %}><i class="bi bi-people me-2" aria-hidden="true"></i>Clientes</a></li>
+              {% if financeiro_permitido('cadastros') %}
+              {% for tipo, nome, icone in [('fornecedores','Fornecedores','truck'),('formas_pagamento','Formas de pagamento','credit-card')] %}
+              {% set cadastro_ativo = pagina == 'financeiro.cadastro_auxiliar' and request.view_args.get('tipo') == tipo %}
+              <li><a class="dropdown-item{{ ' active' if cadastro_ativo }}" href="{{ url_for('financeiro.cadastro_auxiliar', tipo=tipo) }}"{% if cadastro_ativo %} aria-current="page"{% endif %}><i class="bi bi-{{ icone }} me-2" aria-hidden="true"></i>{{ nome }}</a></li>
+              {% endfor %}
+              <li><a class="dropdown-item{{ ' active' if pagina == 'financeiro.editar_modelos_negocio' }}" href="{{ url_for('financeiro.editar_modelos_negocio') }}"{% if pagina == 'financeiro.editar_modelos_negocio' %} aria-current="page"{% endif %}><i class="bi bi-tags me-2" aria-hidden="true"></i>Modelos de negócio</a></li>
+              {% endif %}
+            </ul>
+          </li>
+          {% elif current_user.is_authenticated and config.FINANCEIRO_HABILITADO %}
+          <li class="nav-item">
+            <span class="nav-link opacity-50" aria-disabled="true" title="Seu perfil nao tem acesso ao Financeiro">
+              <i class="bi bi-lock-fill me-1" aria-hidden="true"></i> Financeiro
+            </span>
+          </li>
+          {% endif %}
           </ul>
 
 <!-- Usuário logado -->
@@ -1046,7 +1093,7 @@
     </footer>
 
     <!-- Bootstrap JS -->
-    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+    <script src="{{ url_for('static', filename='vendor/bootstrap-5.3.0.bundle.min.js') if request.blueprint in ['financeiro'] else 'https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js' }}"></script>
     <script>
     (function () {
       const storageKey = "logistock-theme";

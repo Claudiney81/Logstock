@@ -1,0 +1,52 @@
+{% extends 'financeiro/base.html' %}
+{% block fin_title %}Clientes{% endblock %}
+{% block fin_content %}
+<div class="fin-panel">
+  <div class="d-flex gap-3 justify-content-between flex-wrap">
+    <form class="d-flex gap-2 col-12 col-sm-5 col-lg-4" method="get">
+      {% with classe_busca='flex-grow-1', ocultar_rotulo=true %}{% include 'financeiro/_busca_relatorios.html' %}{% endwith %}
+      <button class="btn btn-outline-primary">Buscar</button>
+    </form>
+    {% if financeiro_permitido('cadastros') %}
+    <div class="d-flex gap-2 flex-wrap">
+      <a class="btn btn-outline-primary" href="{{ url_for('financeiro.importar_clientes') }}">Importar clientes</a>
+      <a class="btn btn-primary" href="{{ url_for('financeiro.novo_cliente') }}">Cadastrar cliente</a>
+    </div>
+    {% endif %}
+  </div>
+</div>
+{% if financeiro_permitido('exportar') %}
+<section class="fin-panel" aria-labelledby="exportar-clientes">
+  <h2 class="h6 mb-2" id="exportar-clientes">Exportar relação de clientes</h2>
+  <form method="get" action="{{ url_for('financeiro.exportar_cadastros') }}" class="mt-2">
+    <div class="row g-2 align-items-end">
+      <div class="col-sm-6 col-lg-4">
+        {% with campo_busca='busca-exportacao', rotulo_busca='Cliente', placeholder_busca='Todos', seletor_exportacao=true %}{% include 'financeiro/_busca_relatorios.html' %}{% endwith %}
+      </div>
+      <div class="col-sm-6 col-lg-2">
+        <label class="form-label" for="formato_cadastro">Formato</label>
+        <select class="form-select" id="formato_cadastro" name="formato"><option value="xlsx">Excel (.xlsx)</option><option value="csv">CSV</option></select>
+      </div>
+      <div class="col-auto"><button class="btn btn-primary">Baixar arquivo</button></div>
+    </div>
+  </form>
+</section>
+{% endif %}
+<details class="fin-panel"{% if request.args.get('busca', '')|trim or request.args.get('exibir') == '1' %} open{% endif %}>
+<summary class="fw-semibold">Exibir clientes cadastrados</summary>
+<div class="table-responsive mt-2"><table class="table fin-table"><thead><tr><th>Cliente</th><th>CPF / CNPJ</th><th>Contato</th><th>Situação</th><th>Ações</th></tr></thead><tbody>{% for c in clientes %}<tr><td class="py-1"><a class="fw-semibold link-body-emphasis" href="{{ url_for('financeiro.cliente', cliente_id=c.id) }}">{{ c.nome }}</a></td><td class="py-1">{{ c.documento or 'Não informado' }}</td><td class="py-1">{{ c.telefone or '—' }}{% if c.email %}<br><small>{{ c.email }}</small>{% endif %}</td><td class="py-1">{{ 'Ativo' if c.ativo else 'Inativo' }}</td><td class="py-1"><div class="d-flex gap-1 flex-wrap">
+  {% if financeiro_permitido('cadastros') %}
+  {% if financeiro_permitido('contratos') and financeiro_permitido('receber') %}
+  <a class="btn btn-sm btn-outline-primary" href="{{ url_for('financeiro.importar_lancamentos_cliente', cliente_id=c.id) }}">Importar lançamentos</a>
+  {% endif %}
+  <a class="btn btn-sm btn-outline-primary" href="{{ url_for('financeiro.editar_cliente',cliente_id=c.id) }}">Editar</a>
+  <form method="post" action="{{ url_for('financeiro.excluir_cliente',cliente_id=c.id) }}" onsubmit="return confirm('Excluir este cliente?')">
+    <input type="hidden" name="csrf_token" value="{{ financeiro_token() }}">
+    <button class="btn btn-sm btn-outline-danger">Excluir</button>
+  </form>
+  {% else %}
+  <span aria-hidden="true">&mdash;</span>
+  {% endif %}
+</div></td></tr>{% else %}<tr><td colspan="5" class="text-center py-4">Nenhum cliente encontrado. Cadastre um cliente para começar.</td></tr>{% endfor %}</tbody></table></div>
+</details>
+{% endblock %}

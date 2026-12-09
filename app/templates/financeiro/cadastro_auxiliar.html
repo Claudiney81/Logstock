@@ -1,0 +1,32 @@
+{% extends 'financeiro/base.html' %}
+{% block fin_title %}{{ titulo }}{% endblock %}
+{% block fin_content %}
+{% set fornecedor = tipo == 'fornecedores' %}
+<form method="post" class="fin-panel">
+  <input type="hidden" name="csrf_token" value="{{ financeiro_token() }}">
+  <div class="row g-3 align-items-end">
+    <div class="col-md-7">
+      <label class="form-label" for="nome">{{ 'Nome do fornecedor' if fornecedor else 'Nome da forma de pagamento' }}</label>
+      <input class="form-control" id="nome" name="nome" maxlength="{{ 160 if fornecedor else 80 }}" required value="{{ request.form.get('nome','') }}">
+    </div>
+    <div class="col-md-auto"><button class="btn btn-primary">{{ 'Cadastrar fornecedor' if fornecedor else 'Cadastrar forma de pagamento' }}</button></div>
+  </div>
+</form>
+<div class="fin-panel table-responsive">
+  <table class="table fin-table mb-0">
+    <thead><tr><th>Nome</th><th>Ações</th></tr></thead>
+    <tbody>
+    {% for nome, item_id in itens %}
+      {% set alvo = {'item_id': item_id} if item_id is not none else {'nome': nome} %}
+      <tr><td>{{ nome }}</td>
+      <td><div class="d-flex gap-2 flex-wrap">
+      <a class="btn btn-sm btn-outline-primary" href="{{ url_for('financeiro.editar_cadastro_auxiliar',tipo=tipo,**alvo) }}">Editar</a>
+      <form method="post" action="{{ url_for('financeiro.excluir_cadastro_auxiliar',tipo=tipo,**alvo) }}" onsubmit="return confirm('Excluir esta opção dos novos lançamentos?')">
+        <input type="hidden" name="csrf_token" value="{{ financeiro_token() }}">
+        <button class="btn btn-sm btn-outline-danger">Excluir</button>
+      </form></div></td></tr>
+    {% else %}<tr><td colspan="2">Nenhum cadastro encontrado.</td></tr>{% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}

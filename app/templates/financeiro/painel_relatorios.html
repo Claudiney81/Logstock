@@ -1,0 +1,87 @@
+{% extends 'financeiro/base.html' %}
+{% block fin_title %}{{ titulo_quadro }}{% endblock %}
+{% block fin_content %}
+{% include 'financeiro/_atalhos_relatorios.html' %}
+<form method="get" action="{{ url_for('financeiro.relatorios') }}" class="fin-panel no-print">
+  <input type="hidden" name="quadro" value="{{ quadro }}">
+  <div class="row g-3 align-items-end">
+    <div class="col-lg-4">
+      {% include 'financeiro/_busca_relatorios.html' %}
+    </div>
+    <div class="col-sm-6 col-lg-2">
+      <label class="form-label" for="inicio">Data inicial</label>
+      <input class="form-control" id="inicio" name="inicio" type="date" value="{{ inicio }}">
+    </div>
+    <div class="col-sm-6 col-lg-2">
+      <label class="form-label" for="fim">Data final</label>
+      <input class="form-control" id="fim" name="fim" type="date" value="{{ fim }}">
+    </div>
+    {% include 'financeiro/_formato_relatorio.html' %}
+    <div class="col-lg-auto"><button class="btn btn-primary" type="submit">Ver relatório</button></div>
+  </div>
+  {% if busca or periodo %}
+  <a class="d-inline-block mt-2" href="{{ url_for('financeiro.painel_relatorios', quadro=quadro) }}">Limpar busca e datas</a>
+  {% endif %}
+</form>
+{% if erro_periodo %}
+<div class="alert alert-danger" role="alert">{{ erro_periodo }}</div>
+{% else %}
+{% if quadro != 'comodato_fixo' %}
+<p class="fin-muted">{{ 'Busca: ' ~ busca if busca else 'Todos os clientes' }}{% if periodo %} · {{ 'De ' ~ inicio.split('-')|reverse|join('/') if inicio else 'Desde o início' }}{{ ' até ' ~ fim.split('-')|reverse|join('/') if fim else '' }}{% endif %}</p>
+{% if periodo %}
+<p class="small fin-muted">Recebido considera a data do pagamento. Os demais totais consideram os vencimentos do período e a situação atual das parcelas.</p>
+{% endif %}
+{% endif %}
+{% for chave, dados in quadros.items() %}
+{% set mostrar_medicao = chave == 'comodato_variavel' %}
+{% set fixo = quadro == 'comodato_fixo' %}
+<section class="fin-panel">
+  {% if quadro != chave %}<h2 class="h5">{{ quadros_financeiros[chave] }}</h2>{% endif %}
+  {% if dados.quantidade %}
+  {% if dados.contratos and not fixo %}
+  <ul class="list-unstyled mb-3">
+    {% for contrato in dados.contratos %}
+    <li><strong>{{ contrato.nome_cliente }}</strong>{% if not contrato.codigo_importado %} &middot; {{ contrato.codigo }}{% endif %} &middot; {{ modalidades_financeiras[contrato.modalidade] }}</li>
+    {% endfor %}
+  </ul>
+  {% endif %}
+  <div class="fin-metrics">
+    {% for campo, rotulo in [('recebido', 'Total recebido'), ('aberto', 'Total a receber'), ('atrasado', 'Total em atraso'), ('apurado', 'Valor total das parcelas')] %}
+    <div class="fin-metric" data-fin-metric="{{ campo }}"><span>{{ 'Dos quais em atraso' if fixo and campo == 'atrasado' else rotulo }}{% if fixo and campo == 'recebido' and periodo %}<small data-fin-help hidden>Recebido pela data do pagamento. Os demais totais seguem o vencimento.</small>{% endif %}</span><strong>{{ dados.totais[campo]|brl }}</strong></div>
+    {% endfor %}
+    {% if chave in ('comodato_fixo', 'comodato_variavel') and (not fixo or dados.totais.previsao != dados.totais.apurado) %}
+    <div class="fin-metric" data-fin-metric="previsao"><span>Receita projetada</span><strong>{{ dados.totais.previsao|brl }}</strong></div>
+    {% endif %}
+    {% if mostrar_medicao %}
+    <div class="fin-metric" data-fin-metric="aguardando"><span>Parcelas aguardando medição</span><strong>{{ dados.totais.aguardando }}</strong></div>
+    {% endif %}
+  </div>
+  <div class="table-responsive">
+    {% if fixo %}<h2 class="h6">{{ 'Movimentação por mês' if periodo else 'Próximos vencimentos' }}</h2>{% endif %}
+    <table class="table fin-table mb-0">
+      <thead><tr><th scope="col">{{ 'Mês' if fixo else 'Vencimento' }}</th><th scope="col">A receber no prazo</th>{% if periodo %}<th scope="col">Recebido no mês</th>{% endif %}{% if mostrar_medicao %}<th scope="col">Aguardando medição (previsto)</th>{% endif %}</tr></thead>
+      <tbody>
+        {% for mes, valores in dados.meses.items() %}
+        <tr><th scope="row">{{ mes.strftime('%m/%Y') }}</th><td>{{ valores.a_vencer|brl }}</td>{% if periodo %}<td>{{ valores.pago|brl }}</td>{% endif %}{% if mostrar_medicao %}<td>{{ valores.a_apurar|brl }}</td>{% endif %}</tr>
+        {% endfor %}
+        {% if not periodo %}<tr><th scope="row">{{ 'Meses seguintes' if fixo else 'Demais recebimentos' }}</th><td>{{ dados.demais_recebimentos|brl }}</td>{% if mostrar_medicao %}<td></td>{% endif %}</tr>{% endif %}
+      </tbody>
+    </table>
+  </div>
+  {% if not fixo %}
+  <p class="small fin-muted mt-3 mb-0">O total a receber inclui o saldo em atraso.</p>
+  <a class="btn btn-outline-primary btn-sm mt-3 no-print"
+     href="{{ url_for('financeiro.relatorios', quadro=chave, busca=busca or none, inicio=inicio or none, fim=fim or none) }}">Ver parcelas</a>
+  {% endif %}
+  {% if periodo %}
+  <a class="btn btn-outline-primary btn-sm mt-3 no-print"
+     href="{{ url_for('financeiro.relatorios', quadro=chave, busca=busca or none, inicio=inicio or none, fim=fim or none, tipo='recebimentos', visao='detalhado') }}">Ver pagamentos</a>
+  {% endif %}
+  {% else %}
+  <p class="fin-muted mb-0">Nenhuma parcela encontrada para este quadro.</p>
+  {% endif %}
+</section>
+{% endfor %}
+<button class="btn btn-outline-secondary no-print" type="button" onclick="window.print()">Imprimir / PDF</button>
+{% endif %}
+{% endblock %}

@@ -50,3 +50,6 @@ MAIL_DEFAULT_SENDER = (
     "LogiStock",
     os.getenv("MAIL_DEFAULT_SENDER", "claudineymoura@gmail.com")
 )
+
+# Enable Financeiro only in the authenticated environment.
+FINANCEIRO_HABILITADO = os.getenv('FINANCEIRO_HABILITADO', '0') == '1' and not LOGISTOCK_DEMO_PUBLICO
