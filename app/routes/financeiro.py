@@ -62,6 +62,8 @@ def opcoes_cadastro(tipo,padrao,usados):
 
 
 def permitido(operacao):
+    if current_app.config.get('DEMO_ISOLATED_DATABASE') and current_user.get_id() == '-1':
+        return operacao in {'consultar', 'relatorios'}
     perfil = getattr(current_user, 'perfil', None)
     padrao = {'admin': OPERACOES, 'financeiro': OPERACOES, 'gerente': OPERACOES}
     permissoes = current_app.config.get('FINANCEIRO_PERMISSOES', padrao)
@@ -78,7 +80,8 @@ def acesso(operacao):
         @wraps(func)
         @login_required
         def wrapped(*args, **kwargs):
-            if not current_app.config.get('FINANCEIRO_HABILITADO', False):
+            if not (current_app.config.get('FINANCEIRO_HABILITADO', False)
+                    or current_app.config.get('DEMO_ISOLATED_DATABASE', False)):
                 abort(404)
             if not permitido(operacao):
                 abort(403)

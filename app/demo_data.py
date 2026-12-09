@@ -109,4 +109,39 @@ def seed_demo_data():
         db.session.add(SaldoTecnico(tecnico_id=technician.id, item_id=items[1].id,
                                     tipo_servico_id=service.id, quantidade=14,
                                     valor_unitario=items[1].valor))
+    seed_demo_financeiro(now.date())
     db.session.commit()
+
+
+def seed_demo_financeiro(today):
+    from app.financeiro_models import (ClienteFinanceiro, ContratoFinanceiro,
+                                      RecebimentoFinanceiro)
+    from app.financeiro_service import gerar_parcelas
+    from app.models import Usuario
+
+    author = Usuario(nome='Equipe de demonstra??o', email='financeiro@example.invalid',
+                     senha_hash='!', perfil='financeiro', status='Inativo')
+    db.session.add(author)
+    db.session.flush()
+
+    for number, (name, model, amount) in enumerate((
+        ('Cliente Exemplo Solar', 'venda', 1200),
+        ('Cliente Exemplo Manuten??o', 'manutencao', 350),
+        ('Cliente Exemplo Energia', 'comodato_fixo', 610),
+    ), 1):
+        customer = ClienteFinanceiro(nome=name, criado_por=author.id)
+        contract = ContratoFinanceiro(
+            codigo=f'CTR-DEMO-{number:03}', cliente=name, cadastro_cliente=customer,
+            modalidade=model, fornecedor='Fornecedor Exemplo',
+            forma_pagamento='Parcelado', quantidade_parcelas=3,
+            primeiro_vencimento=today - timedelta(days=15),
+            base_mensal=amount, valor_total=amount * 3,
+            demonstracao=True, criado_por=author.id,
+        )
+        db.session.add(contract)
+        gerar_parcelas(contract)
+        if number == 1:
+            first = contract.parcelas[0]
+            first.recebimentos.append(RecebimentoFinanceiro(
+                valor=amount, data_pagamento=first.vencimento, criado_por=author.id,
+            ))
