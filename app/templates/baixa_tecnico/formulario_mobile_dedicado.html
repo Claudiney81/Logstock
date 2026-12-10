@@ -126,10 +126,8 @@
 
             {% for baixa in baixas_recusadas %}
 
-            {% set tipo_estoque_alerta = '-' %}
-            {% if baixa.itens and baixa.itens|length > 0 %}
-              {% set tipo_estoque_alerta = baixa.itens[0].tipo_estoque %}
-            {% endif %}
+            {% set itens_devolvidos = baixa.itens|selectattr('status', 'in', ['recusado', 'pendente_ajuste'])|list %}
+            {% set tipo_estoque_alerta = ((itens_devolvidos[0].tipo_estoque or 'empresa')|trim|lower) if itens_devolvidos else '-' %}
 
             <div class="p-2 rounded bg-white border mb-2">
 
@@ -211,7 +209,7 @@
                             {{ item_baixa.item.unidade if item_baixa.item else '-' }}
                           </td>
                           <td class="text-center">
-                            {% set tipo_saldo_correcao = item_baixa.tipo_estoque or 'empresa' %}
+                            {% set tipo_saldo_correcao = (item_baixa.tipo_estoque or 'empresa')|trim|lower %}
                             {% set cliente_saldo_correcao = item_baixa.cliente_estoque_id or baixa.cliente_id or 0 if tipo_saldo_correcao == 'cliente' else 0 %}
                             {% set saldo_key = (item_baixa.item_id, tipo_saldo_correcao, cliente_saldo_correcao) %}
                             {{ saldos_correcao.get(baixa.id, {}).get(saldo_key, 0) }}
@@ -259,23 +257,9 @@
         tipoServico.value =
           '{{ baixa.tipo_servico_id or "" }}';
 
-        endereco.value =
-          `{{ baixa.endereco or "" }}`;
-
-        ordemServico.innerHTML = `
-          <option
-          value="{{ baixa.ordem_servico_id or '0' }}"
-          selected
-        >
-          {% if baixa.ordem_servico %}
-            {{ baixa.ordem_servico.numero_os }}
-          {% elif baixa.os_cliente %}
-            {{ baixa.os_cliente.split(' - ')[-1] }}
-          {% else %}
-            O.S selecionada
-          {% endif %}
-        </option>
-      `;
+        endereco.value = {{ (baixa.endereco or '')|tojson }};
+        const numeroOS = {{ (baixa.ordem_servico.numero_os if baixa.ordem_servico else baixa.os_cliente.split(' - ')[-1] if baixa.os_cliente else 'O.S selecionada')|tojson }};
+        ordemServico.replaceChildren(new Option(numeroOS, '{{ baixa.ordem_servico_id or "0" }}', true, true));
 
         tbodyItens.innerHTML = '';
         hiddenInputs.innerHTML = '';
@@ -290,7 +274,7 @@
 
         {% for item_baixa in baixa.itens|cliente_primeiro %}
           {% if item_baixa.status in ['recusado', 'pendente_ajuste'] %}
-            {% set tipo_item_correcao = item_baixa.tipo_estoque or 'empresa' %}
+            {% set tipo_item_correcao = (item_baixa.tipo_estoque or 'empresa')|trim|lower %}
             {% set cliente_item_correcao = item_baixa.cliente_estoque_id or baixa.cliente_id or '' if tipo_item_correcao == 'cliente' else '' %}
             {% set saldo_key = (item_baixa.item_id, tipo_item_correcao, cliente_item_correcao or 0) %}
             adicionarItemResumo({
@@ -301,7 +285,7 @@
               saldo: {{ saldos_correcao.get(baixa.id, {}).get(saldo_key, 0)|tojson }},
               tipoEstoque: {{ tipo_item_correcao|tojson }},
               clienteId: {{ cliente_item_correcao|tojson }}
-            });
+            }, { restaurar: true });
           {% endif %}
         {% endfor %}
 
@@ -310,7 +294,9 @@
         document.getElementById('btnEnviarBaixa').innerHTML =
           '✅ Reenviar Correção';
 
-        document.getElementById('formBaixa').scrollIntoView({
+        const form = document.getElementById('formBaixa');
+        form.dispatchEvent(new Event('input', { bubbles: true }));
+        form.scrollIntoView({
           behavior: 'smooth'
         });
 
@@ -600,16 +586,11 @@
         return Math.max(saldo - usado, 0);
       }
 
-      function adicionarItemResumo(item) {
+      function adicionarItemResumo(item, { restaurar = false } = {}) {
         const qtd = parseInt(item.qtd || 0);
         const saldo = parseInt(item.saldo || 0);
 
         if (qtd <= 0) {
-          return false;
-        }
-
-        if (qtd > saldo) {
-          alert(`Quantidade maior que o saldo do item ${item.codigo}.`);
           return false;
         }
 
@@ -619,7 +600,7 @@
         const qtdAtual = quantidadeResumo(item.id, tipoEstoqueItem, clienteItem);
         const novaQuantidade = qtdAtual + qtd;
 
-        if (novaQuantidade > saldo) {
+        if (!restaurar && novaQuantidade > saldo) {
           alert(`Quantidade maior que o saldo do item ${item.codigo}. Saldo restante: ${Math.max(saldo - qtdAtual, 0)}.`);
           return false;
         }
@@ -1172,7 +1153,7 @@ window.logistockDraftAdapter = {
     if (modoCorrecaoBaixa) document.getElementById('btnEnviarBaixa').textContent = 'Reenviar correção';
     hiddenInputs.replaceChildren();
     tbodyResumo.replaceChildren();
-    (data?.resumo || []).forEach(adicionarItemResumo);
+    (data?.resumo || []).forEach(item => adicionarItemResumo(item, { restaurar: true }));
     carregarItens();
   }
 };
