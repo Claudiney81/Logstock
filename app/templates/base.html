@@ -24,7 +24,7 @@
     <!-- Estilos customizados -->
     <link
       rel="stylesheet"
-      href="{{ url_for('static', filename='css/custom.css') }}"
+      href="{{ url_for('static', filename='css/custom.css', v='2') }}"
     />
 
     <style>
@@ -986,10 +986,10 @@
               {% set pagina = request.endpoint %}
               {% set em_lancamentos = pagina in ['financeiro.index','financeiro.lancamentos','financeiro.lancamento','financeiro.contrato','financeiro.quitar','financeiro.renegociar','financeiro.importar_dados'] %}
               {% set em_clientes = pagina in ['financeiro.clientes','financeiro.cliente','financeiro.novo_cliente','financeiro.editar_cliente','financeiro.importar_clientes','financeiro.importar_lancamentos_cliente'] %}
-              <li><a class="dropdown-item{{ ' active' if em_lancamentos }}" href="{{ url_for('financeiro.lancamentos') }}"{% if em_lancamentos %} aria-current="page"{% endif %}><i class="bi bi-arrow-left-right me-2" aria-hidden="true"></i>Contratos e pagamentos</a></li>
               {% if financeiro_permitido('contratos') %}
               <li><a class="dropdown-item{{ ' active' if pagina == 'financeiro.novo' }}" href="{{ url_for('financeiro.novo') }}"{% if pagina == 'financeiro.novo' %} aria-current="page"{% endif %}><i class="bi bi-plus-circle me-2" aria-hidden="true"></i>Novo lançamento</a></li>
               {% endif %}
+              <li><a class="dropdown-item{{ ' active' if em_lancamentos }}" href="{{ url_for('financeiro.lancamentos') }}"{% if em_lancamentos %} aria-current="page"{% endif %}><i class="bi bi-arrow-left-right me-2" aria-hidden="true"></i>Contratos e pagamentos</a></li>
               {% if financeiro_permitido('relatorios') %}
               <li><hr class="dropdown-divider"></li>
               {% set em_relatorios = pagina in ['financeiro.relatorios', 'financeiro.painel_relatorios'] %}

@@ -1,5 +1,6 @@
 {% extends 'financeiro/base.html' %}
-{% from 'financeiro/_situacao.html' import aviso with context %}
+{% from 'financeiro/_situacao.html' import aviso, linhas_sem_cobranca with context %}
+{% from 'financeiro/_resumo_contrato.html' import saldos with context %}
 {% block fin_title %}{{ contrato.nome_cliente }}{% endblock %}
 {% block fin_acoes %}
 {% if contrato.cliente_id %}
@@ -15,8 +16,14 @@
       {{ modalidades_financeiras[contrato.modalidade] }}{% if not contrato.codigo_importado %} &middot; {{ contrato.codigo }}{% endif %}
       {% if contrato.demonstracao %}<span class="badge bg-warning text-dark">Demonstração</span>{% endif %}
     </h2>
-    {% if contrato.valor_total is not none %}<div>Total contratado <strong>{{ contrato.valor_total|brl }}</strong></div>{% endif %}
   </div>
+  {{ saldos(contrato) }}
+  {% if contrato.previsao_geracao is not none %}
+  <dl class="fin-contract-meta mt-3">
+    <div><dt>Previsão de geração mensal</dt><dd>{{ contrato.previsao_geracao|brl }}</dd></div>
+    <div><dt>Tarifa inicial do kWh</dt><dd>{{ contrato.tarifa_kwh|brl }}</dd></div>
+  </dl>
+  {% endif %}
   {% if financeiro_permitido('contratos') %}
   <form method="post" action="{{ url_for('financeiro.editar_fornecedor_contrato', contrato_id=contrato.id) }}" class="mt-3 no-print" data-draft-off>
     <input type="hidden" name="csrf_token" value="{{ financeiro_token() }}">
@@ -27,12 +34,14 @@
                maxlength="160" value="{{ contrato.fornecedor or '' }}">
         <datalist id="fornecedores_contrato">{% for fornecedor in fornecedores %}<option value="{{ fornecedor }}">{% endfor %}</datalist>
       </div>
+      {% if contrato.previsao_geracao is none %}
       <div>
         <label class="form-label" for="forma_pagamento_contrato">Forma de pagamento</label>
         <input class="form-control" id="forma_pagamento_contrato" name="forma_pagamento" list="formas_pagamento_contrato"
                maxlength="80" value="{{ contrato.forma_pagamento or '' }}">
         <datalist id="formas_pagamento_contrato">{% for forma in formas_pagamento %}<option value="{{ forma }}">{% endfor %}</datalist>
       </div>
+      {% endif %}
       <button class="btn btn-primary" type="submit">Salvar dados do contrato</button>
     </div>
   </form>
@@ -42,8 +51,24 @@
   {% endif %}
   {% if contrato.observacao_comercial %}<p class="mt-3 mb-0">{{ contrato.observacao_comercial }}</p>{% endif %}
 </section>
-<div class="fin-panel"><h2 class="h5">Parcelas do contrato</h2><div class="table-responsive"><table class="table fin-table"><thead><tr><th>Parcela</th><th>Vencimento</th><th>Valor previsto</th><th>Valor real</th><th>Situação</th><th>Recebido</th><th>Data do pagamento</th><th class="no-print">Operações</th></tr></thead><tbody>
-{% for p in contrato.parcelas %}{% set status = situacao_financeira(p) %}<tr id="parcela-{{ p.numero }}"><td>{{ p.numero }}</td><td>{{ p.vencimento.strftime('%d/%m/%Y') }}</td><td>{{ p.previsao|brl }}</td><td>{{ p.valor_real|brl if p.valor_real is not none else 'A apurar' }}{% if p.nota_kit %}<br><small class="fin-muted">NF {{ p.nota_kit|numero_nf }}</small>{% endif %}{% if p.observacao %}<small class="d-block fin-muted text-break">{{ p.observacao }}</small>{% endif %}</td><td>{{ aviso(p) }}</td><td>{% if p.recebimentos %}{{ p.recebimentos[0].valor|brl }}{% endif %}</td><td>{% if p.recebimentos %}{{ p.recebimentos[0].data_pagamento.strftime('%d/%m/%Y') }}{% endif %}</td>
+{% set variavel = contrato.modalidade == 'comodato_variavel' %}
+<div class="fin-panel"><h2 class="h5">Parcelas do contrato</h2><div class="table-responsive"><table class="table fin-table"><thead><tr><th>Parcela</th><th>Vencimento</th><th>Valor previsto</th>
+{% if variavel %}<th>Valor pago</th><th>Data do pagamento</th><th>Valor apurado</th><th>Situação</th>
+{% else %}<th>Valor real</th><th>Situação</th><th>Recebido</th><th>Data do pagamento</th>{% endif %}
+<th class="no-print">Operações</th></tr></thead><tbody>
+{% for p in contrato.parcelas %}
+{{ linhas_sem_cobranca(meses_sem_cobranca.get(p.id, ()), p.numero, situacao_antes_do_pagamento=not variavel) }}
+{% set pagamento %}
+<td>{% if p.recebimentos %}{{ p.recebimentos[0].valor|brl }}{% endif %}</td>
+<td>{% if p.recebimentos %}{{ p.recebimentos[0].data_pagamento.strftime('%d/%m/%Y') }}{% endif %}</td>
+{% endset %}
+<tr id="parcela-{{ p.numero }}"><td>{{ p.numero }}</td><td>{{ p.vencimento.strftime('%d/%m/%Y') }}</td><td>{{ p.previsao|brl }}
+  {% if contrato.tarifa_kwh is not none %}<small class="d-block fin-muted">R$ {{ '%.4f'|format(contrato.tarifa_kwh * fator_reajuste_comodato(p.numero))|replace('.', ',') }}/kWh</small>{% endif %}
+</td>
+{% if variavel %}{{ pagamento }}{% endif %}
+<td>{{ p.valor_real|brl if p.valor_real is not none else 'A apurar' }}{% if p.nota_kit %}<br><small class="fin-muted">NF {{ p.nota_kit|numero_nf }}</small>{% endif %}{% if p.observacao %}<small class="d-block fin-muted text-break">{{ p.observacao }}</small>{% endif %}</td>
+<td>{{ aviso(p) }}</td>
+{% if not variavel %}{{ pagamento }}{% endif %}
 <td class="fin-actions no-print">{% if not p.recebimentos %}
 {% if financeiro_permitido('apurar') %}<a class="btn btn-sm btn-outline-primary" href="{{ url_for('financeiro.lancamento',parcela_id=p.id,acao='editar') }}">Editar parcela</a>{% endif %}
 {% if p.valor_real is not none and financeiro_permitido('receber') %}<a class="btn btn-sm btn-success" href="{{ url_for('financeiro.lancamento',parcela_id=p.id,acao='receber') }}">Registrar pagamento</a>{% endif %}

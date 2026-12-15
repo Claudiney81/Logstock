@@ -1,4 +1,4 @@
-const campoMonetarioFinanceiro = '.fin-workspace input[inputmode="decimal"]';
+const campoMonetarioFinanceiro = '.fin-workspace input[inputmode="decimal"]:not([data-percentual])';
 
 function formatarCampoMonetario(campo) {
   const texto = campo.value.trim();
