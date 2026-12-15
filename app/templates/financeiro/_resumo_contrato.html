@@ -1,0 +1,20 @@
+{% macro rotulo_total(contrato) -%}
+{{ 'Total das bases' if contrato.modalidade == 'comodato_variavel' and contrato.valor_total is not none else 'Valor total do contrato' }}
+{%- endmacro %}
+
+{% macro saldos(contrato) %}
+{% set valores = resumo_contrato(contrato) %}
+{% if contrato.previsao_geracao is none %}
+<p class="mt-2 mb-2">{{ rotulo_total(contrato) }} <strong>{{ valores.total|brl }}</strong></p>
+{% endif %}
+{{ avisos(valores) }}
+{% endmacro %}
+
+{% macro avisos(valores) %}
+{% if valores.divergente %}
+<p class="text-warning-emphasis mb-2" role="alert">As parcelas somam {{ valores.soma_parcelas|brl }} e o valor contratado é {{ valores.total|brl }}. Confira a diferença.</p>
+{% endif %}
+{% if valores.diferenca_recebimento %}
+<p class="text-warning-emphasis mb-2" role="alert">Recebimentos anteriores têm {{ valores.diferenca_recebimento|brl }} de diferença sem desconto registrado. Confira os pagamentos.</p>
+{% endif %}
+{% endmacro %}

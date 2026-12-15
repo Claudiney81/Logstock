@@ -1,0 +1,66 @@
+{% extends 'financeiro/base.html' %}
+{% block fin_title %}{{ 'Aplicar desconto' if desconto else 'Acrescentar juros' }}{% endblock %}
+{% block fin_acoes %}<a class="btn btn-outline-secondary" href="{{ voltar }}">Voltar</a>{% endblock %}
+{% block fin_content %}
+<section class="fin-panel">
+  <h2 class="fin-contract-title">{{ parcela.contrato.nome_cliente }}</h2>
+  <p>Parcela {{ parcela.numero }}{% if ajustavel %} · <strong>{{ parcela.valor_real|brl }}</strong>{% endif %}</p>
+  {% if not ajustavel %}<p>Esta parcela precisa estar em aberto e ter um valor definido para receber um ajuste.</p>
+  {% else %}
+  <form method="post" id="ajuste-financeiro" data-draft-off>
+    <input type="hidden" name="csrf_token" value="{{ financeiro_token() }}">
+    <input type="hidden" name="versao" value="{{ parcela.versao }}">
+    <div class="row g-3 mb-3">
+      <div class="col-sm-auto">
+        <label class="form-label" for="unidade-ajuste">Forma de cálculo</label>
+        <select class="form-select" id="unidade-ajuste" name="unidade">
+          <option value="reais">Valor em reais (R$)</option>
+          <option value="percentual">Percentual</option>
+        </select>
+      </div>
+      <div class="col-sm-auto">
+        <label class="form-label" for="valor-ajuste">{{ 'Desconto' if desconto else 'Juros' }}</label>
+        <div class="input-group">
+          <input class="form-control" id="valor-ajuste" name="valor" inputmode="decimal" maxlength="20" aria-describedby="simbolo-ajuste" required>
+          <span class="input-group-text" id="simbolo-ajuste">R$</span>
+        </div>
+      </div>
+    </div>
+    <p>Novo valor da parcela <strong><output id="saldo-ajustado">{{ parcela.valor_real|brl }}</output></strong></p>
+    <label class="form-label" for="motivo-ajuste">Motivo</label>
+    <textarea class="form-control" id="motivo-ajuste" name="motivo" rows="2" maxlength="500" required></textarea>
+    <button class="btn btn-primary mt-3" type="submit">{{ 'Aplicar desconto' if desconto else 'Acrescentar juros' }}</button>
+  </form>
+  <script>
+  (() => {
+    const campo = document.querySelector('#valor-ajuste');
+    const unidade = document.querySelector('#unidade-ajuste');
+    const simbolo = document.querySelector('#simbolo-ajuste');
+    const saldo = document.querySelector('#saldo-ajustado');
+    const total = {{ (parcela.valor_real * 100)|int }}n;
+    const sinal = {{ -1 if desconto else 1 }}n;
+    const moeda = new Intl.NumberFormat('pt-BR', {style: 'currency', currency: 'BRL'});
+    function atualizar() {
+      const percentual = unidade.value === 'percentual';
+      campo.toggleAttribute('data-percentual', percentual);
+      simbolo.textContent = percentual ? '%' : 'R$';
+      const texto = campo.value.trim();
+      const normalizado = texto.includes(',') ? texto.replaceAll('.', '').replace(',', '.') : texto;
+      const partes = /^(\d*)(?:\.(\d{0,2}))?$/.exec(normalizado);
+      const digitado = partes ? BigInt(partes[1] + (partes[2] || '').padEnd(2, '0')) : 0n;
+      const ajuste = percentual ? (total * digitado + 5000n) / 10000n : digitado;
+      const novoValor = total + sinal * ajuste;
+      saldo.textContent = novoValor > 0n ? moeda.format(Number(novoValor) / 100) : '—';
+    }
+    campo.addEventListener('input', atualizar);
+    campo.addEventListener('blur', () => {
+      if (!campo.hasAttribute('data-percentual')) return;
+      campo.value = campo.value.trim().replace('.', ',').replace(/(,\d*?)0+$/, '$1').replace(/,$/, '');
+    });
+    unidade.addEventListener('change', atualizar);
+    atualizar();
+  })();
+  </script>
+  {% endif %}
+</section>
+{% endblock %}

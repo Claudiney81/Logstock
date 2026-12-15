@@ -1,0 +1,39 @@
+{% extends 'financeiro/base.html' %}
+{% block fin_title %}Sistema inoperante{% endblock %}
+{% block fin_acoes %}
+<a class="btn btn-outline-secondary" href="{{ url_for('financeiro.lancamento', parcela_id=parcela.id) }}">Voltar</a>
+{% endblock %}
+{% block fin_content %}
+<section class="fin-panel">
+  <h2 class="fin-contract-title">{{ parcela.contrato.nome_cliente }}</h2>
+  {% if bloqueio %}
+  <p class="text-warning-emphasis" role="alert">{{ bloqueio }}</p>
+  {% else %}
+  <p>Parcela {{ parcela.numero }} · {{ parcela.vencimento.strftime('%d/%m/%Y') }} ficará sem cobrança.</p>
+  <p>A parcela {{ parcela.numero }} vence em <strong>{{ calendario[0][1].strftime('%d/%m/%Y') }}</strong>.
+    {% if calendario|length > 1 %}As {{ calendario|length - 1 }} parcelas seguintes também serão adiadas em um mês.{% endif %}</p>
+  {% if calendario|length > 1 %}
+  <details class="mb-3">
+    <summary>Ver novo calendário</summary>
+    <div class="table-responsive mt-2">
+      <table class="table fin-table">
+        <thead><tr><th>Parcela</th><th>Vencimento atual</th><th>Novo vencimento</th></tr></thead>
+        <tbody>
+          {% for item, vencimento in calendario %}
+          <tr><td>{{ item.numero }}</td><td>{{ item.vencimento.strftime('%d/%m/%Y') }}</td><td>{{ vencimento.strftime('%d/%m/%Y') }}</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </details>
+  {% endif %}
+  <form method="post" data-draft-off>
+    <input type="hidden" name="csrf_token" value="{{ financeiro_token() }}">
+    <input type="hidden" name="versoes" value="{{ versoes }}">
+    <label class="form-label" for="motivo-sem-cobranca">Observação</label>
+    <textarea class="form-control" id="motivo-sem-cobranca" name="motivo" rows="2" maxlength="500" required></textarea>
+    <button class="btn btn-primary mt-3" type="submit">Confirmar sistema inoperante</button>
+  </form>
+  {% endif %}
+</section>
+{% endblock %}

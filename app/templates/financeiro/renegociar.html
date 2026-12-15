@@ -1,5 +1,5 @@
 {% extends 'financeiro/base.html' %}
-{% block fin_title %}Renegociar{% endblock %}
+{% block fin_title %}Reorganizar parcelas em aberto{% endblock %}
 {% block fin_content %}
 <form method="post" class="fin-panel" data-draft-off id="renegociacao">
   <input type="hidden" name="csrf_token" value="{{ financeiro_token() }}">
