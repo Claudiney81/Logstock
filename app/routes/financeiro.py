@@ -1,9 +1,8 @@
 import csv
 import io
-import re
 import secrets
 from uuid import uuid4
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import Decimal
 from functools import wraps
 
 from flask import Blueprint, abort, current_app, flash, g, redirect, render_template, request, session, url_for, Response, send_file
@@ -21,11 +20,7 @@ from app.financeiro_importacao_lote import gravar_lote, ler_lote, modelo_excel, 
 from app.financeiro_models import CadastroFinanceiro, ClienteFinanceiro, ContratoFinanceiro, ParcelaFinanceira, RecebimentoFinanceiro, EventoFinanceiro
 from app.financeiro_models import NomeModeloFinanceiro
 from app.models import Usuario
-from app.financeiro_service import (
-    FORMAS_PAGAMENTO, FORNECEDORES, MODALIDADES, MODELOS_LEGADOS, MODELOS_NEGOCIO,
-    adiar_vencimento_mensal, dinheiro, data_valida, fator_reajuste_comodato,
-    gerar_parcelas, resumo, resumo_contrato, situacao, vencimento_mensal,
-)
+from app.financeiro_service import MODALIDADES, MODELOS_NEGOCIO, MODELOS_LEGADOS, FORMAS_PAGAMENTO, FORNECEDORES, dinheiro, data_valida, gerar_parcelas, resumo, situacao, vencimento_mensal
 from app.utils.datas import hoje_local
 from app.utils.busca import contem_busca, normalizar_busca
 
@@ -128,8 +123,6 @@ def contexto():
                 financeiro_pode_importar=pode_importar_dados,
                 modalidades_financeiras=nomes_modalidades() if consultar_nomes else MODALIDADES,
                 modelos_negocio=nomes_modelos() if consultar_nomes else MODELOS_NEGOCIO, situacao_financeira=situacao,
-                resumo_contrato=resumo_contrato,
-                fator_reajuste_comodato=fator_reajuste_comodato,
                 sugestoes_clientes=lambda: db.session.query(ClienteFinanceiro.id, ClienteFinanceiro.nome, ClienteFinanceiro.documento)
                     .order_by(ClienteFinanceiro.nome).all())
 
@@ -242,8 +235,6 @@ def filtros(args=None, carregar_relacoes=False):
     if carregar_relacoes:
         query = query.options(
             joinedload(ParcelaFinanceira.contrato).joinedload(ContratoFinanceiro.cadastro_cliente),
-            joinedload(ParcelaFinanceira.contrato).selectinload(ContratoFinanceiro.parcelas)
-                .selectinload(ParcelaFinanceira.recebimentos),
             selectinload(ParcelaFinanceira.recebimentos),
         )
     parcelas = query.order_by(ParcelaFinanceira.vencimento, ParcelaFinanceira.id).all()
@@ -271,18 +262,6 @@ def contratos():
                            totais=resumo(ParcelaFinanceira.query.all()))
 
 
-def validar_pagamento_a_vista(forma, quantidade):
-    if quantidade != 1 and ' '.join(normalizar_busca(forma).split()) == 'a vista':
-        raise ValueError('Pagamento à vista deve ter exatamente uma parcela.')
-
-
-def validar_nota_fiscal(nota):
-    if len(nota) > 80:
-        raise ValueError('O número da NF deve ter até 80 caracteres.')
-    if nota and not any(caractere in '0123456789' for caractere in nota):
-        raise ValueError('Informe pelo menos um número na NF.')
-
-
 @bp.route('/contratos/novo', methods=['GET', 'POST'])
 @acesso('contratos')
 def novo():
@@ -300,11 +279,7 @@ def novo():
             quantidade = int(request.form.get('quantidade_parcelas', '0'))
             if not 1 <= quantidade <= 600:
                 raise ValueError('O contrato deve ter entre 1 e 600 parcelas.')
-            variavel = modalidade == 'comodato_variavel'
-            nova_variavel = variavel and ('previsao_geracao' in request.form or 'tarifa_kwh' in request.form)
-            forma = None if nova_variavel else request.form.get('forma_pagamento', '').strip()[:80]
-            validar_pagamento_a_vista(forma, quantidade)
-            datas = [] if nova_variavel else request.form.getlist('vencimentos')
+            datas = request.form.getlist('vencimentos')
             vencimentos = [data_valida(data) for data in datas]
             if request.form.get('calendario') and len(vencimentos) != quantidade:
                 raise ValueError('Preencha o vencimento de cada parcela.')
@@ -313,8 +288,8 @@ def novo():
             inicial = vencimentos[0] if vencimentos else data_valida(request.form.get('primeiro_vencimento'))
             if inicial.year + quantidade // 12 > 9998:
                 raise ValueError('Período do contrato inválido.')
-            total = None if nova_variavel else dinheiro(request.form.get('valor_total'), opcional=True)
-            previsao_geracao = tarifa_kwh = None
+            total = dinheiro(request.form.get('valor_total'), opcional=True)
+            variavel = modalidade == 'comodato_variavel'
             valores = None
             valores_informados = request.form.getlist('valores_parcelas')
             if vencimentos and valores_informados:
@@ -325,13 +300,7 @@ def novo():
                 if total is not None and total != soma:
                     raise ValueError('A soma das parcelas deve ser igual ao valor total informado.')
                 total = soma
-            if nova_variavel:
-                previsao_geracao = dinheiro(request.form.get('previsao_geracao'))
-                tarifa_kwh = dinheiro(request.form.get('tarifa_kwh'))
-                if previsao_geracao <= 0 or tarifa_kwh <= 0:
-                    raise ValueError('Informe uma previsão mensal e uma tarifa de kWh acima de zero.')
-                base = previsao_geracao
-            elif vencimentos and not variavel:
+            if vencimentos and not variavel:
                 if total is None or total < Decimal('.01') * quantidade:
                     raise ValueError('O valor total precisa cobrir pelo menos um centavo por parcela.')
                 base = (total / quantidade).quantize(Decimal('.01'))
@@ -339,26 +308,21 @@ def novo():
                 base = total / quantidade
             else:
                 base = dinheiro(request.form.get('base_mensal'))
-                if not variavel:
-                    soma = dinheiro(str(base * quantidade))
-                    if total is not None and total != soma:
-                        raise ValueError('A soma das parcelas deve ser igual ao valor total informado.')
-                    total = soma
             contrato = ContratoFinanceiro(
                 codigo=codigo, cliente=cliente, cliente_id=cadastro.id, modalidade=modalidade,
                 fornecedor=request.form.get('fornecedor', '').strip()[:160],
-                forma_pagamento=forma,
+                forma_pagamento=request.form.get('forma_pagamento', '').strip()[:80],
                 quantidade_parcelas=quantidade, primeiro_vencimento=inicial,
                 base_mensal=base,
                 valor_total=total,
-                previsao_geracao=previsao_geracao, tarifa_kwh=tarifa_kwh,
                 observacao=request.form.get('observacao', '').strip(),
                 criado_por=current_user.id,
                 demonstracao=bool(current_app.config.get('FINANCEIRO_DEMONSTRACAO')),
             )
             gerar_parcelas(contrato, vencimentos, valores, total_variavel=total if variavel and vencimentos else None)
             nota = request.form.get('nota_kit', '').strip()
-            validar_nota_fiscal(nota)
+            if len(nota) > 80:
+                raise ValueError('O número da NF deve ter até 80 caracteres.')
             for parcela in contrato.parcelas:
                 parcela.nota_kit = nota or None
             db.session.add(contrato)
@@ -387,8 +351,7 @@ def contrato(contrato_id):
         fornecedores = opcoes_cadastro('fornecedores', FORNECEDORES, [item.fornecedor])
         formas = opcoes_cadastro('formas_pagamento', FORMAS_PAGAMENTO, [item.forma_pagamento])
     return render_template('financeiro/contrato.html', contrato=item, eventos=eventos,
-                           fornecedores=fornecedores, formas_pagamento=formas,
-                           meses_sem_cobranca=agrupar_meses_sem_cobranca(eventos))
+                           fornecedores=fornecedores, formas_pagamento=formas)
 
 
 @bp.post('/contratos/<int:contrato_id>/fornecedor')
@@ -397,14 +360,6 @@ def editar_fornecedor_contrato(contrato_id):
     item = db.get_or_404(ContratoFinanceiro, contrato_id)
     fornecedor = request.form.get('fornecedor', item.fornecedor or '').strip() or None
     forma = request.form.get('forma_pagamento', item.forma_pagamento or '').strip() or None
-    if item.previsao_geracao is not None:
-        forma = None
-    if forma != item.forma_pagamento:
-        try:
-            validar_pagamento_a_vista(forma, len(item.parcelas))
-        except ValueError as erro:
-            flash(str(erro), 'danger')
-            return redirect(url_for('financeiro.contrato', contrato_id=item.id))
     if len(fornecedor or '') > 160 or len(forma or '') > 80:
         flash('Confira o limite de caracteres do fornecedor e da forma de pagamento.', 'danger')
     elif (fornecedor, forma) != (item.fornecedor, item.forma_pagamento):
@@ -432,9 +387,7 @@ def apurar(parcela_id):
         data_editada = request.form.get('vencimento')
         valor = dinheiro(request.form.get('valor_real'), opcional=data_editada is not None and parcela.valor_real is None)
         motivo = request.form.get('observacao', '').strip()
-        nota = request.form.get('nota_kit', parcela.nota_kit or '').strip()
-        if nota != (parcela.nota_kit or ''):
-            validar_nota_fiscal(nota)
+        nota = request.form.get('nota_kit', '').strip()[:80]
         vencimento = data_valida(data_editada) if data_editada is not None else parcela.vencimento
         if parcela.valor_real == valor and (parcela.nota_kit or '') == nota and parcela.vencimento == vencimento:
             flash('Nenhuma alteração: valor e nota já estão salvos.', 'info')
@@ -445,14 +398,6 @@ def apurar(parcela_id):
         if parcela.valor_real is not None and not motivo:
             raise ValueError('Informe o motivo da alteração do valor já apurado.')
         anterior = parcela.valor_real
-        contrato = parcela.contrato
-        if anterior != valor and contrato.valor_total is not None and contrato.modalidade != 'comodato_variavel':
-            soma = resumo_contrato(contrato)['soma_parcelas']
-            soma += (valor if valor is not None else parcela.previsao) - (
-                anterior if anterior is not None else parcela.previsao
-            )
-            if soma != contrato.valor_total:
-                raise ValueError('A soma das parcelas precisa ser igual ao valor contratado. Use Reorganizar parcelas em aberto para redistribuir o saldo.')
         anterior_vencimento = parcela.vencimento
         nota_anterior = parcela.nota_kit or ''
         parcela.valor_real = valor
@@ -466,8 +411,6 @@ def apurar(parcela_id):
                 acao='dados_parcela', detalhe=f'Vencimento alterado de {anterior_vencimento:%d/%m/%Y} para {vencimento:%d/%m/%Y}. {motivo}'))
         db.session.commit()
         flash('Parcela atualizada.', 'success')
-        if resumo_contrato(parcela.contrato)['divergente']:
-            flash('A soma das parcelas difere do valor contratado. Confira o resumo do contrato.', 'warning')
         if request.form.get('proximo') == 'receber' and valor is not None and permitido('receber'):
             return redirect(url_for('financeiro.lancamento', parcela_id=parcela_id, acao='receber'))
     except (ValueError, StaleDataError) as erro:
@@ -499,10 +442,6 @@ def receber(parcela_id):
         if data > hoje_local():
             raise ValueError('A data de pagamento não pode estar no futuro.')
         valor_da_parcela = parcela.valor_real
-        diferenca = valor - valor_da_parcela
-        motivo = request.form.get('motivo_diferenca', '').strip()
-        if diferenca and (not motivo or len(motivo) > 500):
-            raise ValueError('Informe o motivo da diferença do pagamento em até 500 caracteres.')
         transferir = valor < valor_da_parcela and destino_saldo == 'transferir'
         incorporar = valor < valor_da_parcela and destino_saldo == 'seguinte'
         seguinte = None
@@ -515,13 +454,13 @@ def receber(parcela_id):
         reagendar_pagamento(parcela, valor if transferir else valor_da_parcela, data)
         if incorporar:
             incorporar_saldo_na_seguinte(parcela, seguinte, valor)
-        if diferenca:
-            descricao = 'a mais' if diferenca > 0 else 'a menos'
+        elif valor != valor_da_parcela and not transferir:
+            diferenca = abs(valor - valor_da_parcela)
+            descricao = 'acréscimo' if valor > valor_da_parcela else 'abatimento'
             registrar_evento(parcela, 'diferenca_recebimento',
-                f'Recebimento de {abs(diferenca):.2f} {descricao}. '
-                f'Valor da parcela: {valor_da_parcela:.2f}. Valor recebido: {valor:.2f}. Motivo: {motivo}.')
-        desconto = valor_da_parcela - valor if valor < valor_da_parcela and destino_saldo == 'encerrar' else 0
-        registrar_recebimento(parcela, valor, data, desconto=desconto)
+                f'Parcela encerrada com {descricao} de {diferenca:.2f}. '
+                f'Valor da parcela: {valor_da_parcela:.2f}. Valor recebido: {valor:.2f}.')
+        registrar_recebimento(parcela, valor, data)
         db.session.commit()
         flash('Recebimento registrado.', 'success')
     except (ValueError, IntegrityError, StaleDataError) as erro:
@@ -558,54 +497,10 @@ def editar_data_pagamento(parcela_id):
     return redirect(url_for('financeiro.lancamento', parcela_id=parcela_id))
 
 
-@bp.post('/parcelas/<int:parcela_id>/corrigir-recebimento')
-@acesso('receber')
-def corrigir_recebimento(parcela_id):
-    parcela = db.get_or_404(ParcelaFinanceira, parcela_id)
-    try:
-        validar_versao(parcela)
-        if not parcela.recebimentos or parcela.valor_real is None:
-            raise ValueError('Esta parcela não tem um recebimento com valor definido para corrigir.')
-        recebimento = parcela.recebimentos[0]
-        valor = dinheiro(request.form.get('valor_recebido'))
-        if valor == recebimento.valor:
-            flash('O valor do recebimento já está atualizado.', 'info')
-            return redirect(url_for('financeiro.lancamento', parcela_id=parcela_id))
-        if valor <= 0:
-            raise ValueError('Informe um valor positivo para o recebimento.')
-        motivo = request.form.get('motivo', '').strip()
-        if not motivo or len(motivo) > 500:
-            raise ValueError('Informe o motivo da correção em até 500 caracteres.')
-
-        saldo = parcela.valor_real - valor
-        destino = request.form.get('destino_diferenca')
-        if saldo > 0 and destino not in ('transferir', 'desconto'):
-            raise ValueError('Escolha se a diferença ficará em aberto ou será registrada como desconto.')
-        anterior = recebimento.valor
-        parcela.versao += 1
-        if saldo < 0:
-            revogar_saldo_transferido(parcela, -saldo)
-        elif saldo and destino == 'transferir':
-            vencimento = data_valida(request.form.get('vencimento_diferenca'))
-            transferir_saldo_para_fim(parcela, valor, recebimento.data_pagamento, vencimento)
-        recebimento.valor = valor
-        recebimento.desconto = saldo if saldo > 0 and destino == 'desconto' else 0
-        detalhe = f'Recebimento corrigido de {anterior:.2f} para {valor:.2f}. Motivo: {motivo}.'
-        if recebimento.desconto:
-            detalhe += f' Desconto registrado: {saldo:.2f}.'
-        registrar_evento(parcela, 'correcao_recebimento', detalhe)
-        db.session.commit()
-        flash('Recebimento corrigido e registrado no histórico do contrato.', 'success')
-    except (ValueError, IntegrityError, StaleDataError) as erro:
-        db.session.rollback()
-        flash(str(erro) if isinstance(erro, ValueError) else 'O recebimento ou o calendário mudou. Atualize a página.', 'danger')
-    return redirect(url_for('financeiro.lancamento', parcela_id=parcela_id, acao='corrigir'))
-
-
-def registrar_recebimento(parcela, valor, data, *, desconto=0):
+def registrar_recebimento(parcela, valor, data):
     parcela.versao += 1
     db.session.add(RecebimentoFinanceiro(parcela_id=parcela.id, valor=valor,
-        data_pagamento=data, criado_por=current_user.id, desconto=desconto))
+        data_pagamento=data, criado_por=current_user.id))
     registrar_evento(parcela, 'recebimento', f'Recebimento: {valor:.2f}. Data: {data:%d/%m/%Y}.')
 
 
@@ -616,74 +511,6 @@ def registrar_evento(parcela, acao, detalhe):
 
 def parcelas_seguintes(parcela):
     return [p for p in parcela.contrato.parcelas if p.numero > parcela.numero and not p.recebimentos]
-
-
-def agrupar_meses_sem_cobranca(eventos):
-    agrupados = {}
-    for evento in eventos:
-        if evento.acao != 'mes_sem_cobranca':
-            continue
-        registro = re.search(r'Sem cobrança no vencimento de (\d{2}/\d{2}/\d{4})\. .*?Motivo: (.*)\.$',
-                             evento.detalhe, re.DOTALL)
-        vencimento, motivo = registro.groups() if registro else ('', evento.detalhe)
-        agrupados.setdefault(evento.parcela_id, []).append(dict(vencimento=vencimento, motivo=motivo))
-    return agrupados
-
-
-@bp.route('/parcelas/<int:parcela_id>/mes-sem-cobranca', methods=['GET', 'POST'])
-@acesso('apurar')
-def mes_sem_cobranca(parcela_id):
-    parcela = db.get_or_404(ParcelaFinanceira, parcela_id)
-    contrato = parcela.contrato
-    if contrato.modalidade not in ('comodato_fixo', 'comodato_variavel'):
-        abort(404)
-    afetadas = [p for p in contrato.parcelas if p.numero >= parcela.numero]
-    versoes = ','.join(f'{p.id}:{p.versao}' for p in afetadas)
-    calendario = []
-    bloqueio = None
-    if any(p.recebimentos for p in afetadas):
-        bloqueio = 'O calendário inclui uma parcela já paga. Confira os recebimentos antes de reagendar.'
-    else:
-        try:
-            calendario = [(p, adiar_vencimento_mensal(p.vencimento, contrato.primeiro_vencimento))
-                          for p in afetadas]
-            datas = [nova_data for _, nova_data in calendario]
-            if datas != sorted(datas):
-                bloqueio = 'Confira a ordem dos vencimentos antes de reagendar.'
-        except ValueError:
-            bloqueio = 'Não há datas válidas para adiar este calendário em um mês.'
-
-    if request.method == 'POST':
-        try:
-            if bloqueio:
-                raise ValueError(bloqueio)
-            if request.form.get('versoes') != versoes:
-                raise ValueError('O calendário mudou. Confira os vencimentos novamente.')
-            motivo = request.form.get('motivo', '').strip()
-            if not motivo or len(motivo) > 500:
-                raise ValueError('Informe o motivo do mês sem cobrança em até 500 caracteres.')
-            for item, nova_data in calendario:
-                anterior = item.vencimento
-                item.vencimento = nova_data
-                item.versao += 1
-                if item is parcela:
-                    registrar_evento(item, 'mes_sem_cobranca',
-                        f'Sem cobrança no vencimento de {anterior:%d/%m/%Y}. '
-                        f'Parcela {item.numero} reagendada para {nova_data:%d/%m/%Y}. Motivo: {motivo}.')
-                else:
-                    registrar_evento(item, 'dados_parcela',
-                        f'Vencimento de {anterior:%d/%m/%Y} reagendado para {nova_data:%d/%m/%Y} '
-                        f'devido ao mês sem cobrança da parcela {parcela.numero}.')
-            db.session.commit()
-            flash('Mês sem cobrança registrado. O calendário foi adiado em um mês.', 'success')
-            return redirect(url_for('financeiro.lancamentos', contrato_id=contrato.id))
-        except (ValueError, StaleDataError) as erro:
-            db.session.rollback()
-            flash(str(erro) if isinstance(erro, ValueError) else 'O calendário mudou. Confira os vencimentos novamente.', 'danger')
-            return redirect(url_for('financeiro.mes_sem_cobranca', parcela_id=parcela_id))
-
-    return render_template('financeiro/mes_sem_cobranca.html', parcela=parcela, calendario=calendario,
-                           bloqueio=bloqueio, versoes=versoes)
 
 
 def incorporar_saldo_na_seguinte(parcela, seguinte, valor):
@@ -732,11 +559,6 @@ def reagendar_pagamento(parcela, valor, data, vencimento_saldo=None):
     if not saldo:
         return
     vencimento = vencimento_saldo or data_valida(request.form.get('vencimento_saldo'))
-    transferir_saldo_para_fim(parcela, valor, data, vencimento)
-
-
-def transferir_saldo_para_fim(parcela, valor, data, vencimento):
-    saldo = parcela.valor_real - valor
     contrato = parcela.contrato
     if vencimento <= max(data, *(p.vencimento for p in contrato.parcelas)):
         raise ValueError('O vencimento do saldo deve ser posterior ao último vencimento e ao pagamento.')
@@ -748,112 +570,8 @@ def transferir_saldo_para_fim(parcela, valor, data, vencimento):
     parcela.valor_real = valor
     parcela.previsao -= previsao_transferida
     db.session.flush()
-    registrar_evento(parcela, 'saldo_transferido', detalhe_saldo_enviado(nova))
-    registrar_evento(nova, 'saldo_transferido', detalhe_saldo_recebido(parcela, nova))
-
-
-def detalhe_saldo_enviado(saldo):
-    return (f'Saldo de {saldo.valor_real:.2f} transferido para a parcela {saldo.numero}, '
-            f'com vencimento em {saldo.vencimento:%d/%m/%Y}.')
-
-
-def detalhe_saldo_recebido(origem, saldo):
-    return f'Saldo de {saldo.valor_real:.2f} transferido da parcela {origem.numero}.'
-
-
-def saldos_revogaveis(origem):
-    candidatos = {p.id: p for p in parcelas_seguintes(origem)
-                  if p.versao == 1 and p.valor_real is not None and p.valor_real > 0}
-    if not candidatos:
-        return []
-    eventos = EventoFinanceiro.query.filter(
-        EventoFinanceiro.parcela_id.in_([origem.id, *candidatos]),
-        EventoFinanceiro.acao == 'saldo_transferido',
-    ).all()
-    enviados = {e.detalhe for e in eventos if e.parcela_id == origem.id}
-    return [candidatos[e.parcela_id] for e in eventos if e.parcela_id in candidatos
-            and e.detalhe == detalhe_saldo_recebido(origem, candidatos[e.parcela_id])
-            and detalhe_saldo_enviado(candidatos[e.parcela_id]) in enviados]
-
-
-def revogar_saldo_transferido(origem, valor):
-    opcoes = [p for p in saldos_revogaveis(origem) if p.valor_real == valor]
-    if len(opcoes) != 1:
-        raise ValueError('A diferença não corresponde a uma única parcela de saldo em aberto e sem alterações. Confira o contrato.')
-    saldo = opcoes[0]
-    if request.form.get('revogar_saldo') != f'{saldo.id}:{saldo.versao}':
-        raise ValueError('Confirme a revogação da parcela de saldo antes de salvar.')
-
-    origem.valor_real = dinheiro(str(origem.valor_real + saldo.valor_real))
-    origem.previsao = dinheiro(str(origem.previsao + saldo.previsao))
-    registrar_evento(origem, 'saldo_revogado',
-        f'Parcela de saldo {saldo.numero} revogada: {valor:.2f}. Vencimento anterior: {saldo.vencimento:%d/%m/%Y}.')
-    for evento in EventoFinanceiro.query.filter_by(parcela_id=saldo.id):
-        evento.parcela_id = origem.id
-        evento.detalhe = f'Parcela revogada {saldo.numero} · {evento.detalhe}'
-    origem.contrato.parcelas.remove(saldo)
-    origem.contrato.quantidade_parcelas = len(origem.contrato.parcelas)
-    db.session.delete(saldo)
-
-
-@bp.route('/contratos/<int:contrato_id>/ajustar/<tipo>', methods=['GET', 'POST'])
-@acesso('apurar')
-def ajustar_saldo(contrato_id, tipo):
-    parcela_id = request.args.get('parcela_id', type=int)
-    if tipo not in ('desconto', 'juros') or parcela_id is None:
-        abort(404)
-    parcela = db.get_or_404(ParcelaFinanceira, parcela_id)
-    if parcela.contrato_id != contrato_id:
-        abort(404)
-    voltar = url_for('financeiro.lancamento', parcela_id=parcela.id)
-    ajustavel = not parcela.recebimentos and parcela.valor_real is not None and parcela.valor_real > 0
-    desconto = tipo == 'desconto'
-    if request.method == 'POST':
-        try:
-            validar_versao(parcela)
-            if not ajustavel:
-                raise ValueError('Escolha uma parcela em aberto com valor definido.')
-            unidade = request.form.get('unidade', 'reais')
-            if unidade not in ('reais', 'percentual'):
-                raise ValueError('Escolha se o ajuste será em reais ou em percentual.')
-            try:
-                valor = dinheiro(request.form.get('valor'))
-            except ValueError:
-                if unidade == 'percentual':
-                    raise ValueError('Informe um percentual positivo com até duas casas decimais.') from None
-                raise
-            anterior = parcela.valor_real
-            criterio = ''
-            if unidade == 'percentual':
-                if desconto and valor >= 100:
-                    raise ValueError('Informe um desconto percentual menor que 100%.')
-                criterio = f' ({valor:.2f}% sobre o valor da parcela)'
-                valor = (anterior * valor / 100).quantize(Decimal('.01'), rounding=ROUND_HALF_UP)
-            motivo = request.form.get('motivo', '').strip()
-            if valor <= 0 or not motivo or len(motivo) > 500:
-                raise ValueError('Informe um ajuste de pelo menos R$ 0,01 e o motivo em até 500 caracteres.')
-            if desconto:
-                if valor >= anterior:
-                    raise ValueError('Informe um desconto menor que o valor da parcela.')
-                parcela.desconto_concedido = dinheiro(str(parcela.desconto_concedido + valor))
-                parcela.valor_real = anterior - valor
-            else:
-                parcela.juros = dinheiro(str(parcela.juros + valor))
-                parcela.valor_real = dinheiro(str(anterior + valor))
-            parcela.versao += 1
-            registrar_evento(parcela, f'ajuste_{tipo}',
-                f'{"Desconto" if desconto else "Juros"} de {valor:.2f}{criterio}. '
-                f'Valor da parcela de {anterior:.2f} para {parcela.valor_real:.2f}. Motivo: {motivo}.')
-            db.session.commit()
-            flash('Desconto aplicado.' if desconto else 'Juros acrescentados.', 'success')
-            return redirect(voltar)
-        except (ValueError, IntegrityError, StaleDataError) as erro:
-            db.session.rollback()
-            flash(str(erro) if isinstance(erro, ValueError) else 'O saldo mudou. Confira o contrato e tente novamente.', 'danger')
-            return redirect(url_for('financeiro.ajustar_saldo', contrato_id=contrato_id,
-                                    tipo=tipo, parcela_id=parcela_id))
-    return render_template('financeiro/ajustar_saldo.html', parcela=parcela, ajustavel=ajustavel,
-                           desconto=desconto, voltar=voltar)
+    registrar_evento(parcela, 'saldo_transferido', f'Saldo de {saldo:.2f} transferido para a parcela {numero}, com vencimento em {vencimento:%d/%m/%Y}.')
+    registrar_evento(nova, 'saldo_transferido', f'Saldo de {saldo:.2f} transferido da parcela {parcela.numero}.')
 
 
 @bp.route('/contratos/<int:contrato_id>/quitar', methods=['GET', 'POST'])
@@ -873,48 +591,24 @@ def quitar(contrato_id):
                 raise ValueError('A data de pagamento não pode estar no futuro.')
             informado = request.form.get('valor', '').strip()
             valor = dinheiro(informado) if informado else total
-            if valor > total:
-                raise ValueError('O valor recebido excede o saldo em aberto do contrato.')
-            if valor == 0 and total != 0:
-                raise ValueError('Informe um valor positivo para o recebimento.')
-            quitar_com_desconto = request.form.get('quitar_com_desconto') == '1'
-            motivo = request.form.get('motivo_diferenca',
-                                      request.form.get('motivo_desconto', '') if quitar_com_desconto else '').strip()
-            if quitar_com_desconto and valor >= total:
-                raise ValueError('Para quitar com desconto, informe um valor menor que o saldo.')
-            if valor < total and (not motivo or len(motivo) > 500):
-                raise ValueError('Informe o motivo da diferença do pagamento em até 500 caracteres.')
+            if valor > total or (valor == 0 and total != 0):
+                raise ValueError('Informe um valor positivo que não ultrapasse o saldo em aberto.')
             restante = valor
-            abertas.sort(key=lambda p: (p.vencimento, p.numero))
-            if valor < total:
-                registrar_evento(abertas[0], 'diferenca_recebimento',
-                    f'Pagamento do contrato de {total - valor:.2f} a menos. '
-                    f'Saldo anterior: {total:.2f}. Valor recebido: {valor:.2f}. Motivo: {motivo}.')
-            for parcela in abertas:
-                if restante == 0 and valor != total and not quitar_com_desconto:
+            for parcela in sorted(abertas, key=lambda p: (p.vencimento, p.numero)):
+                if restante == 0 and valor != total:
                     break
                 recebido = min(restante, parcela.valor_real)
-                desconto = 0
-                if recebido < parcela.valor_real and quitar_com_desconto:
-                    desconto = parcela.valor_real - recebido
-                    registrar_evento(parcela, 'desconto_quitacao',
-                        f'Desconto na quitação: {desconto:.2f}. Motivo: {motivo}.')
-                elif recebido < parcela.valor_real:
+                if recebido < parcela.valor_real:
                     ultimo = max(data, *(p.vencimento for p in contrato.parcelas))
                     try:
                         vencimento = vencimento_mensal(ultimo, 1)
                     except ValueError:
                         raise ValueError('Não há uma data válida para a nova parcela de saldo.') from None
                     reagendar_pagamento(parcela, recebido, data, vencimento_saldo=vencimento)
-                registrar_recebimento(parcela, recebido, data, desconto=desconto)
+                registrar_recebimento(parcela, recebido, data)
                 restante -= recebido
             db.session.commit()
-            if quitar_com_desconto:
-                mensagem = f'Saldo quitado com desconto de R$ {(total - valor):.2f}.'
-            elif valor == total:
-                mensagem = 'Saldo do contrato quitado.'
-            else:
-                mensagem = 'Pagamento registrado. Use Reorganizar parcelas em aberto para ajustar o saldo restante.'
+            mensagem = 'Saldo do contrato quitado.' if valor == total else 'Pagamento registrado. Use Renegociar para ajustar o saldo restante.'
             flash(mensagem, 'success')
             return redirect(url_for('financeiro.lancamentos', contrato_id=contrato.id))
         except (ValueError, IntegrityError, StaleDataError) as erro:
@@ -969,8 +663,6 @@ def renegociar(contrato_id):
                         evento.parcela_id = destino.id
                         evento.detalhe = f'Parcela original {anterior.numero} · {evento.detalhe}'
                     destino.previsao += anterior.previsao
-                    destino.desconto_concedido += anterior.desconto_concedido
-                    destino.juros += anterior.juros
                     db.session.delete(anterior)
             numero = max(p.numero for p in contrato.parcelas)
             novas = []
@@ -1471,11 +1163,6 @@ def importar_lancamentos_cliente(cliente_id):
             for numero, grupo in enumerate(grupos, 1):
                 importar_grupo_cliente(cliente, f'{prefixo}{tipo.upper()}-{numero}', grupo)
             db.session.commit()
-        except ValueError as erro:
-            db.session.rollback()
-            flash(str(erro), 'danger')
-            return render_template(template, cliente=cliente, tipo=tipo, importados=importados, grupos=grupos,
-                                   pendencias=(), previa=token), 400
         except IntegrityError:
             db.session.rollback()
             flash('Os dados mudaram durante a importação. Confira os contratos do cliente.', 'danger')
@@ -1501,18 +1188,12 @@ def importar_lancamentos_cliente(cliente_id):
 def importar_grupo_cliente(cliente, codigo, grupo):
     dados = grupo['dados']
     linhas = grupo['parcelas']
-    total = None
-    if dados['modalidade'] != 'comodato_variavel':
-        soma = sum(Decimal(linha['valor_real'] if linha['valor_real'] is not None else linha['previsao'])
-                   for linha in linhas)
-        total = dinheiro(str(soma))
     contrato = ContratoFinanceiro(
         codigo=codigo, cadastro_cliente=cliente, cliente=cliente.nome,
         modalidade=dados['modalidade'], fornecedor=dados['fornecedor'] or None,
         forma_pagamento=dados['forma_pagamento'] or None, quantidade_parcelas=len(linhas),
         primeiro_vencimento=data_valida(linhas[0]['vencimento']),
         base_mensal=Decimal(dados['base'] or linhas[0]['previsao']),
-        valor_total=total,
         criado_por=current_user.id,
         observacao=f"Importado da aba {grupo['aba']}, linhas {linhas[0]['linha']}–{linhas[-1]['linha']}.",
     )
@@ -1627,7 +1308,7 @@ def lancamentos():
     cliente_id = request.args.get('cliente_id', type=int)
     cadastro = db.session.get(ClienteFinanceiro, cliente_id) if cliente_id is not None else None
     busca_informada = any(request.args.get(campo, '').strip() for campo in (
-        'busca', 'cliente_id', 'cliente_legado', 'contrato_id', 'contrato', 'situacao', 'inicio', 'fim',
+        'busca', 'cliente_id', 'contrato_id', 'contrato', 'situacao', 'inicio', 'fim',
     ))
     try:
         parcelas = filtros() if busca_informada else []
@@ -1637,17 +1318,6 @@ def lancamentos():
     por_contrato = {}
     for parcela in parcelas:
         por_contrato.setdefault(parcela.contrato_id, []).append(parcela)
-    contratos_por_cliente = {}
-    if not (request.args.get('contrato_id') or request.args.get('contrato')):
-        for grupo in por_contrato.values():
-            contrato = grupo[0].contrato
-            chave = ('cliente_id', contrato.cliente_id) if contrato.cliente_id else ('cliente_legado', contrato.cliente)
-            contratos_por_cliente.setdefault(chave, []).append(contrato)
-    clientes_com_varios = {chave: contratos for chave, contratos in contratos_por_cliente.items()
-                           if len(contratos) > 1}
-    contratos_agrupados = {c.id for contratos in clientes_com_varios.values() for c in contratos}
-    contratos_detalhados = [(id_contrato, grupo) for id_contrato, grupo in sorted(por_contrato.items())
-                            if id_contrato not in contratos_agrupados]
     hoje = hoje_local()
     previas = {
         id_contrato: sorted(
@@ -1662,15 +1332,9 @@ def lancamentos():
             renegociaveis.add(contrato.id)
             if len(abertas) > 1:
                 quitaveis.add(contrato.id)
-    eventos = EventoFinanceiro.query.filter(
-        EventoFinanceiro.acao == 'mes_sem_cobranca',
-        EventoFinanceiro.parcela_id.in_([p.id for p in parcelas]),
-    ).order_by(EventoFinanceiro.id.desc()).all() if parcelas else []
     return render_template('financeiro/lancamentos.html', parcelas=parcelas, quitaveis=quitaveis,
         modelos_cliente=modelos_do_cliente(cadastro), cadastro_filtrado=cadastro,
-        clientes_com_varios=clientes_com_varios, contratos_detalhados=contratos_detalhados,
-        renegociaveis=renegociaveis, previas=previas, busca_informada=busca_informada,
-        meses_sem_cobranca=agrupar_meses_sem_cobranca(eventos))
+        renegociaveis=renegociaveis, previas=previas, busca_informada=busca_informada)
 
 
 @bp.get('/parcelas/<int:parcela_id>/lancamento')
@@ -1678,11 +1342,7 @@ def lancamentos():
 def lancamento(parcela_id):
     item=db.get_or_404(ParcelaFinanceira,parcela_id)
     eventos=EventoFinanceiro.query.filter_by(parcela_id=item.id).order_by(EventoFinanceiro.id.desc()).all()
-    revogaveis = saldos_revogaveis(item) if item.recebimentos and permitido('receber') else []
-    saldos = [dict(chave=f'{p.id}:{p.versao}', numero=p.numero, centavos=int(p.valor_real * 100))
-              for p in revogaveis]
-    return render_template('financeiro/lancamento.html',p=item,eventos=eventos,seguintes=parcelas_seguintes(item),
-                           saldos_revogaveis=saldos)
+    return render_template('financeiro/lancamento.html',p=item,eventos=eventos,seguintes=parcelas_seguintes(item))
 
 @bp.post('/parcelas/<int:parcela_id>/observacao')
 @acesso('apurar')
@@ -1715,11 +1375,11 @@ def dados_parcela(parcela_id):
         if parcela.recebimentos:
             raise ValueError('Parcela paga não pode ser alterada.')
         vencimento=data_valida(request.form.get('vencimento'))
-        nota=request.form.get('nota_kit', parcela.nota_kit or '').strip()
+        nota=request.form.get('nota_kit','').strip()
         observacao=request.form.get('observacao','').strip()
         motivo=request.form.get('motivo','').strip()
-        if nota != (parcela.nota_kit or ''):
-            validar_nota_fiscal(nota)
+        if len(nota)>80:
+            raise ValueError('O número da NF deve ter até 80 caracteres.')
         if not motivo:
             raise ValueError('Informe o motivo para registrar a alteração dos dados da parcela.')
         anterior=f'Vencimento: {parcela.vencimento}; nota: {parcela.nota_kit or ""}; observação: {parcela.observacao or ""}.'
@@ -2018,10 +1678,6 @@ def exportar():
                    ('atrasado', 'Em atraso')]
         if request.args.get('quadro', '') in QUADROS_COM_MEDICAO:
             colunas.append(('aguardando', 'Aguardando medição'))
-        if any(p.desconto for p in parcelas):
-            colunas.append(('desconto', 'Desconto'))
-        if any(p.juros for p in parcelas):
-            colunas.append(('juros', 'Juros'))
         if resumo_cliente:
             grupos, total_geral = resumo_cliente, resumo(parcelas)
         elif not por_modelo:
@@ -2035,21 +1691,15 @@ def exportar():
                                       titulo_aba='financeiro_sintetico')
     cabecalho=['Contrato', 'Cliente', 'Modelo de negócio', 'Parcela', 'Vencimento', 'Previsão',
                      'Valor real', 'Situação', 'Data pagamento', 'Recebido', 'Registrado por', 'Demonstração',
-                     'Fornecedor', 'Forma de pagamento', 'NF', 'Valor mensal de referência', 'Observação', 'Competência', 'Valor total', 'Desconto', 'Juros']
-    totais_contratos = {
-        contrato.id: resumo_contrato(contrato)['total'] if contrato.previsao_geracao is None else None
-        for contrato in {p.contrato for p in parcelas}
-    }
+                     'Fornecedor', 'Forma de pagamento', 'NF', 'Valor mensal de referência', 'Observação', 'Competência', 'Valor total']
     linhas=[]
     for p in parcelas:
         r = p.recebimentos[0] if p.recebimentos else None
         linhas.append([p.contrato.codigo,p.contrato.nome_cliente,nomes_modalidades()[p.contrato.modalidade],
-            p.numero,p.vencimento.strftime('%d/%m/%Y'),p.previsao,p.valor_real,
-            'Quitada com desconto' if r and p.desconto else SITUACOES_RELATORIO[situacao(p)],
+            p.numero,p.vencimento.strftime('%d/%m/%Y'),p.previsao,p.valor_real,SITUACOES_RELATORIO[situacao(p)],
             r.data_pagamento.strftime('%d/%m/%Y') if r else '',r.valor if r else '',r.autor.nome if r else '',
             'Sim' if p.contrato.demonstracao else 'Não',p.contrato.fornecedor,p.contrato.forma_pagamento,p.nota_kit,
-            p.contrato.base_mensal,p.observacao or p.contrato.observacao_comercial,p.vencimento.strftime('%m/%Y'),
-            totais_contratos[p.contrato_id], p.desconto, p.juros])
+            p.contrato.base_mensal,p.observacao or p.contrato.observacao_comercial,p.vencimento.strftime('%m/%Y'),p.contrato.valor_total])
     if combinado:
         return arquivo_exportacao(cabecalho_resumo, linhas_resumo, nome_operacao or 'financeiro', titulo_aba='Sintético',
                                    aba_adicional=('Analítico', cabecalho, linhas))

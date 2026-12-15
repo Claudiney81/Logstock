@@ -72,15 +72,6 @@ def _ensure_runtime_schema_columns():
     required_columns = {
         "financeiro_contratos": {
             "cliente_id": "INTEGER REFERENCES financeiro_clientes(id)",
-            "previsao_geracao": "NUMERIC(14, 2)",
-            "tarifa_kwh": "NUMERIC(14, 2)",
-        },
-        "financeiro_recebimentos": {
-            "desconto": "NUMERIC(14, 2) NOT NULL DEFAULT 0",
-        },
-        "financeiro_parcelas": {
-            "desconto_concedido": "NUMERIC(14, 2) NOT NULL DEFAULT 0",
-            "juros": "NUMERIC(14, 2) NOT NULL DEFAULT 0",
         },
         "notas_fiscais_entrada": {
             "data_recebimento": "DATE",

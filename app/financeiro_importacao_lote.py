@@ -41,8 +41,7 @@ def modelo_excel():
         'Contratos: código único (texto), cliente, modelo, situação e base mensal obrigatórios.',
         'Modelos: ' + ', '.join(MODELOS_NEGOCIO.values()) + '.',
         'Situações: Quitado ou Em andamento. Use Quitado apenas se todas as parcelas foram pagas.',
-        'Nos contratos de valor fixo, a soma das parcelas deve corresponder ao total do contrato.',
-        'Se o total de um contrato fixo estiver em branco, ele será calculado pelas parcelas.',
+        'Valor total do contrato é opcional. Quando ausente, a prévia soma os valores previstos.',
         'Parcelas: informe todas as parcelas do contrato com números consecutivos a partir de 1.',
         'Código (texto), número, vencimento e valor previsto são obrigatórios.',
         'Valor real em branco representa parcela de comodato aguardando medição. Zero é um valor informado.',
@@ -240,8 +239,6 @@ def validar_lote(lote):
         usados.add(cliente)
         assinatura = frozenset((p['vencimento'], p['previsao']) for p, _ in parcelas.values())
         identidade = (cliente, campos['modalidade'])
-        soma = sum(p['valor_real'] if p['valor_real'] is not None else p['previsao']
-                   for p, _ in parcelas.values())
         if not parcelas or set(parcelas) != set(range(1, len(parcelas) + 1)):
             erros[chave] = 'Informe todas as parcelas em sequência, a partir do número 1.'
         elif codigo in contratos_com_erros:
@@ -250,15 +247,7 @@ def validar_lote(lote):
             erros[chave] = 'A situação do contrato não corresponde aos pagamentos das parcelas.'
         elif assinatura & locais[identidade]:
             erros[chave] = 'Possível duplicidade de contrato. Confira o cliente e as parcelas coincidentes.'
-        elif campos['modalidade'] != 'comodato_variavel' and campos['valor_total'] not in (None, soma):
-            erros[chave] = 'O valor total do contrato deve ser igual à soma das parcelas.'
         else:
-            if campos['modalidade'] != 'comodato_variavel' and campos['valor_total'] is None:
-                try:
-                    campos['valor_total'] = dinheiro(str(soma))
-                except ValueError as erro:
-                    erros[chave] = str(erro)
-                    continue
             locais[identidade].update(assinatura)
             totais['contratado'] += (campos['valor_total'] if campos['valor_total'] is not None
                                      else sum(p['previsao'] for p, _ in parcelas.values()))

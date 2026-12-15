@@ -2,11 +2,7 @@
 {% set dias = (parcela.vencimento - hoje_local()).days %}
 {% if parcela.recebimentos %}
 {% set atraso = (parcela.recebimentos[0].data_pagamento - parcela.vencimento).days %}
-{% if parcela.desconto %}
-<span class="fin-status fin-paid">Quitada com desconto</span>
-{% else %}
 <span class="fin-status fin-paid">{{ 'Pago em atraso (' ~ atraso ~ (' dia)' if atraso == 1 else ' dias)') if atraso > 0 else 'Pago' }}</span>
-{% endif %}
 {% else %}
 {% if parcela.valor_real is none %}<div class="small fin-muted mb-1">Aguardando medição</div>{% endif %}
 {% if dias < 0 %}
@@ -18,15 +14,3 @@
 {% endif %}
 {% endif %}
 {%- endmacro %}
-
-{% macro linhas_sem_cobranca(registros, identificacao, situacao_antes_do_pagamento=false) %}
-{% for registro in registros|reverse %}
-<tr class="fin-mes-sem-cobranca">
-  <td class="text-nowrap">{{ identificacao }}</td>
-  <td class="text-nowrap">{{ registro.vencimento }}</td>
-  <td colspan="{{ 2 if situacao_antes_do_pagamento else 4 }}"></td>
-  <td><span class="fw-semibold">Sistema inoperante</span><small class="d-block text-break">{{ registro.motivo }}</small></td>
-  <td{% if situacao_antes_do_pagamento %} colspan="3"{% endif %}></td>
-</tr>
-{% endfor %}
-{% endmacro %}

@@ -4,26 +4,6 @@
 .fin-help-tooltip { --bs-tooltip-bg: var(--ls-navbar); --bs-tooltip-color: #fff; --bs-tooltip-opacity: 1; --bs-tooltip-max-width: 240px; --bs-tooltip-padding-x: 10px; --bs-tooltip-padding-y: 7px; --bs-tooltip-border-radius: 8px; }
 .fin-help-tooltip .tooltip-inner { text-align: left; font-size: .78rem; line-height: 1.4; }
 @media print { .fin-help, .fin-help-tooltip { display: none !important; } }
-.fin-contract-title { font-size: 1.05rem; }
-.fin-contract-meta {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
-  gap: .65rem 1rem;
-  margin: 0 0 .95rem;
-  padding: .7rem .85rem;
-  border: 1px solid var(--ls-border);
-  border-radius: 8px;
-  background: var(--ls-surface-soft);
-  font-size: .875rem;
-  line-height: 1.4;
-}
-.fin-contract-meta dt { color: var(--ls-muted); font-weight: 500; }
-.fin-contract-meta dd { margin: .15rem 0 0; font-weight: 600; overflow-wrap: anywhere; }
-.fin-contract-meta .fin-contract-total { font-weight: 700; font-variant-numeric: tabular-nums; }
-.fin-table .fin-mes-sem-cobranca > td {
-  background: var(--ls-surface-soft);
-  color: var(--ls-muted);
-}
 @media screen {
   .fin-workspace > .fin-head { margin-bottom: 14px; }
   .fin-workspace .fin-panel { padding: 16px; margin-bottom: 12px; }

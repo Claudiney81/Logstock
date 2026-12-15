@@ -1,6 +1,5 @@
 {% extends 'financeiro/base.html' %}
-{% from 'financeiro/_situacao.html' import aviso, linhas_sem_cobranca with context %}
-{% from 'financeiro/_resumo_contrato.html' import avisos, rotulo_total with context %}
+{% from 'financeiro/_situacao.html' import aviso with context %}
 {% block fin_title %}Contratos e pagamentos{% endblock %}
 {% block fin_acoes %}
 <div class="d-flex gap-2 flex-wrap no-print">
@@ -10,7 +9,7 @@
 {% endblock %}
 {% block fin_content %}
 {% set contrato_filtrado = request.args.get('contrato_id') or request.args.get('contrato') %}
-{% set cliente_filtrado = request.args.get('cliente_id') or request.args.get('cliente_legado') %}
+{% set cliente_filtrado = request.args.get('cliente_id') %}
 <form method="get" class="fin-panel">
   <div class="row g-3">
     <div class="col-md-4">
@@ -19,7 +18,7 @@
     <div class="col-md-2"><label class="form-label" for="fornecedor">Fornecedor</label><input class="form-control" name="fornecedor" id="fornecedor" value="{{ request.args.get('fornecedor','') }}"></div>
     <div class="col-md-2"><label class="form-label" for="situacao">Situação</label><select class="form-select" name="situacao" id="situacao"><option value="">Todas</option>{% for nome in ['Aguardando apuração','A vencer','Vence hoje','Atrasado','Pago'] %}<option value="{{ nome }}" {{ 'selected' if request.args.get('situacao')==nome }}>{{ 'Aguardando medição' if nome == 'Aguardando apuração' else nome }}</option>{% endfor %}</select></div>
     <div class="col-md-3"><label class="form-label" for="modalidade">Modelo de negócio</label><select class="form-select" name="modalidade" id="modalidade"><option value="">Todos</option>{% for valor,nome in modelos_cliente.items() %}<option value="{{ valor }}" {{ 'selected' if request.args.get('modalidade')==valor }}>{{ nome }}</option>{% endfor %}</select></div>
-    {% for campo in ['cliente_id','cliente_legado','contrato_id','contrato'] %}{% if request.args.get(campo) %}<input type="hidden" name="{{ campo }}" value="{{ request.args.get(campo) }}">{% endif %}{% endfor %}
+    {% for campo in ['cliente_id','contrato_id'] %}{% if request.args.get(campo) %}<input type="hidden" name="{{ campo }}" value="{{ request.args.get(campo) }}">{% endif %}{% endfor %}
     <div class="w-100 m-0"></div>
     <div class="col-md-2">
       <label class="form-label" for="inicio">Vencimento de</label>
@@ -37,95 +36,41 @@
 {% set total_contratos = parcelas|map(attribute='contrato_id')|unique|list|length %}
 <p class="fin-muted">{{ parcelas|length }} {{ 'parcela' if parcelas|length == 1 else 'parcelas' }} em {{ total_contratos }} {{ 'contrato' if total_contratos == 1 else 'contratos' }}.</p>
 {% endif %}
-{% for (campo, valor), contratos in clientes_com_varios.items() %}
-<section class="fin-panel">
-  <h2 class="fin-contract-title mb-3">{{ contratos[0].nome_cliente }}</h2>
-  <div class="d-flex gap-2 flex-wrap">
-    {% for contrato in contratos %}
-    {% set filtros = dict(request.args.to_dict(), contrato_id=contrato.id, **{campo: valor}) %}
-    <a class="btn btn-sm btn-outline-primary" href="{{ url_for('financeiro.lancamentos', **filtros) }}">
-      {{ modalidades_financeiras[contrato.modalidade] }}{% if contratos|selectattr('modalidade', 'equalto', contrato.modalidade)|list|length > 1 %} · {{ contrato.codigo }}{% endif %}
-    </a>
-    {% endfor %}
-  </div>
-</section>
-{% endfor %}
-{% for id_contrato, grupo in contratos_detalhados %}
-{% set contrato = grupo[0].contrato %}
-{% set variavel = contrato.modalidade == 'comodato_variavel' %}
+{% for grupo in parcelas|groupby('contrato_id') %}
+{% set contrato = grupo.list[0].contrato %}
 {% set notas = contrato.parcelas|map(attribute='nota_kit')|select|map('numero_nf')|unique|list %}
 {% set ordem = contrato.parcelas|map(attribute='id')|list %}
-{% set registros = grupo|sort(attribute='vencimento') %}
-{% set visiveis = registros if contrato_filtrado or cliente_filtrado or request.args.get('inicio') or request.args.get('fim') else previas[id_contrato] %}
-{% set valores = resumo_contrato(contrato) %}
+{% set registros = grupo.list|sort(attribute='vencimento') %}
+{% set visiveis = registros if contrato_filtrado or cliente_filtrado or request.args.get('inicio') or request.args.get('fim') else previas[contrato.id] %}
 <section class="fin-panel">
-  <header class="d-flex justify-content-between align-items-center gap-2 flex-wrap mb-3">
-    <h2 class="fin-contract-title mb-0">{{ contrato.nome_cliente }}</h2>
+  <div class="d-flex justify-content-between align-items-start gap-3 flex-wrap mb-3">
+    <div><h2 class="h5 mb-1">{{ contrato.nome_cliente }}</h2><span class="small fin-muted">{{ modalidades_financeiras[contrato.modalidade] }}{% if not contrato.codigo_importado %} · {{ contrato.codigo }}{% endif %}{% if notas %} · NF {{ notas|join(', ') }}{% endif %}</span></div>
     <div class="d-flex gap-2 flex-wrap">
-      {% set pode_renegociar = financeiro_permitido('apurar') and contrato.id in renegociaveis %}
-      {% set pode_pagar = financeiro_permitido('receber') and contrato.id in quitaveis %}
-      {% if pode_renegociar and pode_pagar %}
-      <div class="dropdown">
-        <button type="button" class="btn btn-sm btn-outline-primary dropdown-toggle"
-                id="acertar-saldo-{{ contrato.id }}" data-bs-toggle="dropdown" aria-expanded="false">
-          Acertar saldo
-        </button>
-        <ul class="dropdown-menu dropdown-menu-end" aria-labelledby="acertar-saldo-{{ contrato.id }}">
-          <li><a class="dropdown-item" href="{{ url_for('financeiro.quitar', contrato_id=contrato.id) }}">Registrar pagamento do saldo</a></li>
-          <li><a class="dropdown-item" href="{{ url_for('financeiro.renegociar', contrato_id=contrato.id) }}">Reorganizar parcelas em aberto</a></li>
-        </ul>
-      </div>
-      {% elif pode_renegociar %}
-      <a class="btn btn-sm btn-outline-primary" href="{{ url_for('financeiro.renegociar', contrato_id=contrato.id) }}">Reorganizar parcelas em aberto</a>
-      {% elif pode_pagar %}
-      <a class="btn btn-sm btn-outline-success" href="{{ url_for('financeiro.quitar', contrato_id=contrato.id) }}">Registrar pagamento do saldo</a>
-      {% endif %}
-      {% if contrato_filtrado %}
-      {% set filtros_cliente = request.args.to_dict() %}
-      {% set _ = filtros_cliente.pop('contrato_id', none) %}
-      {% set _ = filtros_cliente.pop('contrato', none) %}
-      {% set _ = filtros_cliente.update({'cliente_id': contrato.cliente_id} if contrato.cliente_id else {'cliente_legado': contrato.cliente}) %}
-      <a class="btn btn-sm btn-outline-primary" href="{{ url_for('financeiro.lancamentos', **filtros_cliente) }}">Contratos do cliente</a>
-      {% endif %}
+      {% if financeiro_permitido('apurar') and contrato.id in renegociaveis %}<a class="btn btn-sm btn-outline-primary" href="{{ url_for('financeiro.renegociar',contrato_id=contrato.id) }}">Renegociar</a>{% endif %}
+      {% if financeiro_permitido('receber') and contrato.id in quitaveis %}<a class="btn btn-sm btn-outline-success" href="{{ url_for('financeiro.quitar',contrato_id=contrato.id) }}">Pagar saldo do contrato</a>{% endif %}
+      {% if contrato_filtrado and contrato.cliente_id %}<a class="btn btn-sm btn-outline-primary" href="{{ url_for('financeiro.lancamentos', cliente_id=contrato.cliente_id) }}">Ver todos os contratos do cliente</a>{% endif %}
+      {% if contrato_filtrado and financeiro_permitido('relatorios') %}<a class="btn btn-sm btn-outline-secondary" href="{{ url_for('financeiro.relatorios', contrato_id=contrato.id) }}">Ver relatório do contrato</a>{% endif %}
     </div>
-  </header>
-  <dl class="fin-contract-meta">
-    <div><dt>Modelo de negócio</dt><dd>{{ modalidades_financeiras[contrato.modalidade] }}</dd></div>
-    {% if not contrato.codigo_importado %}<div><dt>Contrato</dt><dd>{{ contrato.codigo }}</dd></div>{% endif %}
-    {% if notas %}<div><dt>NF</dt><dd>{{ notas|join(', ') }}</dd></div>{% endif %}
-    {% if contrato.fornecedor %}<div><dt>Fornecedor</dt><dd>{{ contrato.fornecedor }}</dd></div>{% endif %}
-    {% if contrato.forma_pagamento %}<div><dt>Forma de pagamento</dt><dd>{{ contrato.forma_pagamento }}</dd></div>{% endif %}
-    {% if contrato.previsao_geracao is none %}<div><dt>{{ rotulo_total(contrato) }}</dt><dd class="fin-contract-total">{{ valores.total|brl }}</dd></div>{% endif %}
-  </dl>
-  {{ avisos(valores) }}
+  </div>
+  {% if contrato.fornecedor or contrato.forma_pagamento %}
+  <p class="small fin-muted mb-3">{% if contrato.fornecedor %}Fornecedor · {{ contrato.fornecedor }}{% endif %}{% if contrato.fornecedor and contrato.forma_pagamento %}<br>{% endif %}{% if contrato.forma_pagamento %}Forma de pagamento · {{ contrato.forma_pagamento }}{% endif %}</p>
+  {% endif %}
   <div class="table-responsive"><table class="table fin-table">
-    <thead><tr><th>Parcela</th><th>Vencimento</th><th>Valor previsto</th>
-      {% if variavel %}<th>Valor pago</th><th>Data do pagamento</th><th>Valor apurado</th>
-      {% else %}<th>Valor da parcela</th><th>Recebido</th><th>Data do pagamento</th>{% endif %}
-      <th>Situação</th><th>Ações</th></tr></thead>
+    <thead><tr><th>Parcela</th><th>Vencimento</th><th>Valor previsto</th><th>Valor da parcela</th><th>Recebido</th><th>Data do pagamento</th><th>Situação</th><th>Ações</th></tr></thead>
     <tbody>{% for p in visiveis %}
-    {% set identificacao = (ordem.index(p.id) + 1) ~ '/' ~ (ordem|length) %}
-    {{ linhas_sem_cobranca(meses_sem_cobranca.get(p.id, ()), identificacao) }}
-    {% set pagamento %}
-      <td>{% if p.recebimentos %}{{ p.recebimentos[0].valor|brl }}{% endif %}</td>
-      <td>{% if p.recebimentos %}{{ p.recebimentos[0].data_pagamento.strftime('%d/%m/%Y') }}{% endif %}</td>
-    {% endset %}
     <tr>
-      <td class="text-nowrap">{{ identificacao }}</td>
+      <td class="text-nowrap">{{ ordem.index(p.id) + 1 }}/{{ ordem|length }}</td>
       <td>{{ p.vencimento.strftime('%d/%m/%Y') }}</td>
       <td>{{ p.previsao|brl }}</td>
-      {% if variavel %}{{ pagamento }}{% endif %}
-      <td>{{ p.valor_real|brl if p.valor_real is not none else '' }}
-        {% if p.desconto_concedido %}<small class="d-block fin-muted">Desconto {{ p.desconto_concedido|brl }}</small>{% endif %}
-        {% if p.juros %}<small class="d-block fin-muted">Juros {{ p.juros|brl }}</small>{% endif %}
-      </td>
-      {% if not variavel %}{{ pagamento }}{% endif %}
+      <td>{{ p.valor_real|brl if p.valor_real is not none else '' }}</td>
+      <td>{% if p.recebimentos %}{{ p.recebimentos[0].valor|brl }}{% endif %}</td>
+      <td>{% if p.recebimentos %}{{ p.recebimentos[0].data_pagamento.strftime('%d/%m/%Y') }}{% endif %}</td>
       <td>{{ aviso(p) }}</td>
       <td><div class="d-flex gap-2 flex-wrap">
         {% if not p.recebimentos %}
           {% if financeiro_permitido('apurar') %}<a class="btn btn-sm btn-outline-primary" href="{{ url_for('financeiro.lancamento',parcela_id=p.id,acao='editar') }}">Editar parcela</a>{% endif %}
           {% if p.valor_real is not none and financeiro_permitido('receber') %}<a class="btn btn-sm btn-success" href="{{ url_for('financeiro.lancamento',parcela_id=p.id,acao='receber') }}">Registrar pagamento</a>{% endif %}
-        {% else %}<a class="btn btn-sm btn-outline-primary" href="{{ url_for('financeiro.lancamento', parcela_id=p.id, acao='corrigir' if financeiro_permitido('receber') else none) }}">{{ 'Editar pagamento' if financeiro_permitido('receber') else 'Ver pagamento' }}</a>{% endif %}
+        {% else %}<a class="btn btn-sm btn-outline-primary" href="{{ url_for('financeiro.lancamento',parcela_id=p.id) }}">Ver pagamento</a>{% endif %}
       </div></td>
     </tr>
     {% endfor %}</tbody>
@@ -136,6 +81,7 @@
     <a class="btn btn-sm btn-outline-primary mt-2" href="{{ url_for('financeiro.lancamentos', **filtros_contrato) }}">Ver {{ registros|length }} parcelas</a>
   {% endif %}
 </section>
+{% else %}
+{% if busca_informada %}<div class="fin-panel">Nenhuma parcela encontrada.</div>{% endif %}
 {% endfor %}
-{% if busca_informada and not parcelas %}<div class="fin-panel">Nenhuma parcela encontrada.</div>{% endif %}
 {% endblock %}

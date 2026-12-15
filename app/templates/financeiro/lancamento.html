@@ -1,118 +1,31 @@
 {% extends 'financeiro/base.html' %}
 {% from 'financeiro/_situacao.html' import aviso with context %}
 {% set acao = request.args.get('acao') %}
-{% set corrigindo = acao == 'corrigir' and p.recebimentos and p.valor_real is not none and financeiro_permitido('receber') %}
-{% block fin_title %}{{ {'receber':'Registrar pagamento','editar':'Editar parcela','corrigir':'Editar pagamento'}.get(acao,'Detalhes da parcela') }}{% endblock %}
-{% block fin_acoes %}
-{% if not p.recebimentos and financeiro_permitido('apurar') %}
-<div class="d-flex gap-2 flex-wrap">
-  {% if p.contrato.modalidade in ('comodato_fixo', 'comodato_variavel') %}
-  <a class="btn btn-outline-secondary" href="{{ url_for('financeiro.mes_sem_cobranca', parcela_id=p.id) }}">Sistema inoperante</a>
-  {% endif %}
-  {% if p.valor_real %}
-  <a class="btn btn-outline-secondary" href="{{ url_for('financeiro.ajustar_saldo', contrato_id=p.contrato_id, tipo='desconto', parcela_id=p.id) }}">Aplicar desconto</a>
-  <a class="btn btn-outline-secondary" href="{{ url_for('financeiro.ajustar_saldo', contrato_id=p.contrato_id, tipo='juros', parcela_id=p.id) }}">Acrescentar juros</a>
-  {% endif %}
-</div>
-{% endif %}
-{% endblock %}
+{% block fin_title %}{{ {'receber':'Registrar pagamento','editar':'Editar parcela'}.get(acao,'Detalhes da parcela') }}{% endblock %}
 {% block fin_content %}
 <div class="fin-panel">
-  <h2 class="fin-contract-title mb-1">{{ p.contrato.nome_cliente }}</h2>
-  <p class="mb-1">{{ modalidades_financeiras[p.contrato.modalidade] }}</p>
-  <p class="mb-2">
-    Parcela {{ p.numero }}
-    {% if not p.recebimentos %} &middot; Vencimento {{ p.vencimento.strftime('%d/%m/%Y') }}{% endif %}
-    {{ aviso(p) }}
-  </p>
-  {% if p.contrato.fornecedor or p.contrato.forma_pagamento or (p.nota_kit and acao != 'editar') %}
-  <div class="d-flex flex-wrap gap-3 fin-muted small">
-    {% if p.contrato.fornecedor %}<span>Fornecedor &middot; {{ p.contrato.fornecedor }}</span>{% endif %}
-    {% if p.contrato.forma_pagamento %}<span>Forma de pagamento &middot; {{ p.contrato.forma_pagamento }}</span>{% endif %}
-    {% if p.nota_kit and acao != 'editar' %}<span>NF {{ p.nota_kit|numero_nf }}</span>{% endif %}
-  </div>
-  {% endif %}
-  {% if p.observacao and not financeiro_permitido('apurar') %}<p class="mt-2 mb-0">Observação &middot; {{ p.observacao }}</p>{% endif %}
-  {% if p.recebimentos and not corrigindo %}
-  {% set r = p.recebimentos[0] %}
-  <p class="mt-2 mb-0">Recebido <strong>{{ r.valor|brl }}</strong> em {{ r.data_pagamento.strftime('%d/%m/%Y') }}</p>
-  {% elif not p.recebimentos and not financeiro_permitido('apurar') and not financeiro_permitido('receber') %}
-  <p class="mt-2 mb-0">{{ p.valor_real|brl if p.valor_real is not none else 'Valor a apurar' }}</p>
-  {% endif %}
+  <h2 class="h5">{{ p.contrato.nome_cliente }}</h2>
+  <p class="mb-2">{{ modalidades_financeiras[p.contrato.modalidade] }} · Parcela {{ p.numero }} · Vence em {{ p.vencimento.strftime('%d/%m/%Y') }}</p>
+  {% if p.contrato.fornecedor %}<p class="mb-1">Fornecedor · {{ p.contrato.fornecedor }}</p>{% endif %}
+  {% if p.contrato.forma_pagamento %}<p class="mb-1">Forma de pagamento · {{ p.contrato.forma_pagamento }}</p>{% endif %}
+  {% if p.nota_kit and acao != 'editar' %}<p class="mb-1">NF {{ p.nota_kit|numero_nf }}</p>{% endif %}
+  {% if p.observacao %}<p class="mb-1">Observação · {{ p.observacao }}</p>{% endif %}
+  <strong>{{ p.valor_real|brl if p.valor_real is not none else 'Valor a apurar' }}</strong> {{ aviso(p) }}
+  {% for r in p.recebimentos %}<p class="mb-0">Recebido {{ r.valor|brl }} em {{ r.data_pagamento.strftime('%d/%m/%Y') }}</p>{% endfor %}
 </div>
-{% if p.recebimentos and financeiro_permitido('receber') %}
-{% if p.valor_real is not none %}
-{% if corrigindo %}<section class="fin-panel">
-{% else %}<details class="fin-panel"><summary>Corrigir valor recebido</summary>{% endif %}
-  <form method="post" action="{{ url_for('financeiro.corrigir_recebimento', parcela_id=p.id) }}"
-        class="{{ 'mt-3' if not corrigindo else '' }}" id="corrigir-recebimento" data-draft-off>
+{% if financeiro_permitido('apurar') %}
+<details class="fin-panel" id="observacao-parcela"{% if acao == 'observacao' %} open{% endif %}>
+  <summary>Editar observação</summary>
+  <form method="post" action="{{ url_for('financeiro.editar_observacao_parcela', parcela_id=p.id) }}" class="mt-3" data-draft-off>
     <input type="hidden" name="csrf_token" value="{{ financeiro_token() }}">
     <input type="hidden" name="versao" value="{{ p.versao }}">
-    <div class="col-sm-5 col-lg-3 mb-3">
-      <label class="form-label" for="corrigir-valor">Valor recebido (R$)</label>
-      <input class="form-control" id="corrigir-valor" name="valor_recebido" inputmode="decimal"
-             value="{{ p.recebimentos[0].valor }}" required>
-    </div>
-    <fieldset id="corrigir-diferenca" hidden disabled>
-      <legend class="fs-6" aria-live="polite">Diferença de <output id="valor-diferenca"></output></legend>
-      <label class="d-block"><input type="radio" name="destino_diferenca" value="transferir" required> Manter a diferença em aberto no fim do contrato</label>
-      <label class="d-block"><input type="radio" name="destino_diferenca" value="desconto"> Registrar a diferença como desconto</label>
-      <div class="mt-2 mb-3" id="corrigir-vencimento-campo" hidden>
-        <label class="form-label" for="corrigir-vencimento">Vencimento do saldo</label>
-        <input class="form-control" id="corrigir-vencimento" name="vencimento_diferenca" type="date" disabled>
-      </div>
-    </fieldset>
-    <p class="form-text" id="revogar-saldo-aviso" role="status" hidden></p>
-    <div class="mb-3" id="revogar-saldo-campo" hidden>
-      <label><input type="checkbox" name="revogar_saldo" disabled> Confirmo a revogação da parcela de saldo</label>
-    </div>
-    <label class="form-label" for="corrigir-motivo">Motivo da correção</label>
-    <textarea class="form-control" id="corrigir-motivo" name="motivo" rows="2" maxlength="500" required></textarea>
-    <button class="btn btn-primary mt-3" type="submit">Salvar correção</button>
+    <label class="form-label" for="observacao_parcela">Observação da parcela</label>
+    <textarea class="form-control" id="observacao_parcela" name="observacao_parcela" rows="3">{{ p.observacao or '' }}</textarea>
+    <button class="btn btn-primary mt-3" type="submit">Salvar observação</button>
   </form>
-  <script>
-  (() => {
-    const form = document.querySelector('#corrigir-recebimento');
-    const valor = form.querySelector('#corrigir-valor');
-    const diferenca = form.querySelector('#corrigir-diferenca');
-    const campoVencimento = form.querySelector('#corrigir-vencimento-campo');
-    const vencimento = form.querySelector('#corrigir-vencimento');
-    const original = {{ (p.recebimentos[0].valor * 100)|int }};
-    const previsto = {{ (p.valor_real * 100)|int }};
-    const saldos = {{ saldos_revogaveis|tojson }};
-    const avisoRevogacao = form.querySelector('#revogar-saldo-aviso');
-    const campoRevogacao = form.querySelector('#revogar-saldo-campo');
-    const confirmarRevogacao = form.elements.revogar_saldo;
-    const moeda = new Intl.NumberFormat('pt-BR', {style: 'currency', currency: 'BRL'});
-    function atualizar() {
-      const texto = valor.value.trim();
-      const centavos = Math.round(Number(texto.includes(',') ? texto.replaceAll('.', '').replace(',', '.') : texto) * 100);
-      const mostrar = centavos > 0 && centavos < previsto && centavos !== original;
-      diferenca.disabled = diferenca.hidden = !mostrar;
-      form.querySelector('#valor-diferenca').textContent = mostrar ? moeda.format((previsto - centavos) / 100) : '';
-      const transferir = mostrar && form.elements.destino_diferenca.value === 'transferir';
-      campoVencimento.hidden = vencimento.disabled = !transferir;
-      vencimento.required = transferir;
-
-      const aumento = centavos - previsto;
-      const opcoes = centavos === original ? [] : saldos.filter(saldo => saldo.centavos === aumento);
-      const revogavel = opcoes.length === 1 ? opcoes[0] : null;
-      avisoRevogacao.hidden = !(aumento > 0 && centavos !== original);
-      avisoRevogacao.textContent = revogavel
-        ? 'Ao corrigir o pagamento, a parcela de saldo ' + revogavel.numero + ' de ' + moeda.format(aumento / 100) + ' será revogada.'
-        : 'O valor supera o valor da parcela e não corresponde a uma parcela de saldo que possa ser revogada.';
-      campoRevogacao.hidden = confirmarRevogacao.disabled = !revogavel;
-      confirmarRevogacao.required = Boolean(revogavel);
-      const chave = revogavel?.chave || '';
-      if (confirmarRevogacao.value !== chave) confirmarRevogacao.checked = false;
-      confirmarRevogacao.value = chave;
-    }
-    form.addEventListener('input', atualizar);
-    atualizar();
-  })();
-  </script>
-{% if corrigindo %}</section>{% else %}</details>{% endif %}
+</details>
 {% endif %}
+{% if p.recebimentos and financeiro_permitido('receber') %}
 <details class="fin-panel">
   <summary>Editar data do pagamento</summary>
   <form method="post" action="{{ url_for('financeiro.editar_data_pagamento', parcela_id=p.id) }}" class="mt-3" data-draft-off>
@@ -126,18 +39,6 @@
       </div>
       <button class="btn btn-primary" type="submit">Salvar data</button>
     </div>
-  </form>
-</details>
-{% endif %}
-{% if financeiro_permitido('apurar') %}
-<details class="fin-panel" id="observacao-parcela"{% if acao == 'observacao' %} open{% endif %}>
-  <summary>Editar observação</summary>
-  <form method="post" action="{{ url_for('financeiro.editar_observacao_parcela', parcela_id=p.id) }}" class="mt-3" data-draft-off>
-    <input type="hidden" name="csrf_token" value="{{ financeiro_token() }}">
-    <input type="hidden" name="versao" value="{{ p.versao }}">
-    <label class="form-label" for="observacao_parcela">Observação da parcela</label>
-    <textarea class="form-control" id="observacao_parcela" name="observacao_parcela" rows="3">{{ p.observacao or '' }}</textarea>
-    <button class="btn btn-primary mt-3" type="submit">Salvar observação</button>
   </form>
 </details>
 {% endif %}
@@ -183,10 +84,6 @@
   </details>
   {% endif %}
   <p class="form-text mt-2" id="aviso-acrescimo" role="status" hidden></p>
-  <div class="mt-3" id="campo-motivo-diferenca" hidden>
-    <label class="form-label" for="motivo-diferenca">Motivo da diferença</label>
-    <textarea class="form-control" id="motivo-diferenca" name="motivo_diferenca" rows="2" maxlength="500" disabled></textarea>
-  </div>
   <fieldset class="my-3" id="destino-diferenca" hidden>
     <legend class="fs-6">O que fazer com a diferença de <output id="diferenca"></output>?</legend>
     <div class="form-check">
@@ -205,7 +102,7 @@
     {% endif %}
     <div class="form-check">
       <input class="form-check-input" type="radio" name="destino_saldo" id="encerrar-parcela" value="encerrar" disabled>
-      <label class="form-check-label" for="encerrar-parcela">Quitar a parcela com desconto</label>
+      <label class="form-check-label" for="encerrar-parcela">Encerrar a parcela pelo valor recebido</label>
     </div>
   </fieldset>
   <div class="my-3" id="campo-saldo" hidden>
@@ -225,8 +122,6 @@
     const valorSeguinte = Number({{ (seguintes[0].valor_real|string if seguintes and seguintes[0].valor_real is not none else '0')|tojson }});
     const transferirSaldo = document.querySelector('#transferir-saldo');
     const avisoAcrescimo = document.querySelector('#aviso-acrescimo');
-    const campoMotivo = document.querySelector('#campo-motivo-diferenca');
-    const motivo = document.querySelector('#motivo-diferenca');
     const total = Number({{ (p.valor_real|string)|tojson }});
     const moeda = new Intl.NumberFormat('pt-BR', {style: 'currency', currency: 'BRL'});
     const botaoAdiar = document.querySelector('#adiar-parcelas');
@@ -244,10 +139,6 @@
       const recebido = Number(texto.includes(',') ? texto.replaceAll('.', '').replace(',', '.') : texto);
       const restante = Math.round((total - recebido) * 100) / 100;
       const parcial = recebido > 0 && restante > 0;
-      const exigeMotivo = parcial || restante < 0;
-      campoMotivo.hidden = !exigeMotivo;
-      motivo.disabled = !exigeMotivo;
-      motivo.required = exigeMotivo;
       const transferir = parcial && transferirSaldo.checked;
       destino.hidden = !parcial;
       if (novoValorSeguinte) {

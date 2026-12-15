@@ -55,8 +55,6 @@ class ContratoFinanceiro(db.Model):
     primeiro_vencimento = db.Column(db.Date, nullable=False)
     base_mensal = db.Column(db.Numeric(14, 2), nullable=False)
     valor_total = db.Column(db.Numeric(14, 2))
-    previsao_geracao = db.Column(db.Numeric(14, 2))
-    tarifa_kwh = db.Column(db.Numeric(14, 2))
     observacao = db.Column(db.Text)
     demonstracao = db.Column(db.Boolean, nullable=False, default=False)
     criado_por = db.Column(db.Integer, db.ForeignKey('usuarios.id'), nullable=False)
@@ -91,28 +89,12 @@ class ParcelaFinanceira(db.Model):
     vencimento = db.Column(db.Date, nullable=False, index=True)
     previsao = db.Column(db.Numeric(14, 2), nullable=False)
     valor_real = db.Column(db.Numeric(14, 2))
-    desconto_concedido = db.Column(db.Numeric(14, 2), nullable=False, default=0, server_default='0')
-    juros = db.Column(db.Numeric(14, 2), nullable=False, default=0, server_default='0')
     nota_kit = db.Column(db.String(80))
     observacao = db.Column(db.Text)
     versao = db.Column(db.Integer, nullable=False, default=1)
     __mapper_args__ = {'version_id_col': versao}
     contrato = db.relationship('ContratoFinanceiro', back_populates='parcelas')
     recebimentos = db.relationship('RecebimentoFinanceiro', back_populates='parcela')
-
-    @property
-    def desconto_recebimento(self):
-        return sum(r.desconto or 0 for r in self.recebimentos)
-
-    @property
-    def desconto(self):
-        return (self.desconto_concedido or 0) + self.desconto_recebimento
-
-    @property
-    def diferenca_recebimento(self):
-        if self.valor_real is None or not self.recebimentos:
-            return 0
-        return max(0, self.valor_real - sum(r.valor for r in self.recebimentos) - self.desconto_recebimento)
 
 
 class RecebimentoFinanceiro(db.Model):
@@ -121,7 +103,6 @@ class RecebimentoFinanceiro(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     parcela_id = db.Column(db.Integer, db.ForeignKey('financeiro_parcelas.id'), nullable=False, index=True)
     valor = db.Column(db.Numeric(14, 2), nullable=False)
-    desconto = db.Column(db.Numeric(14, 2), nullable=False, default=0, server_default='0')
     data_pagamento = db.Column(db.Date, nullable=False, index=True)
     criado_por = db.Column(db.Integer, db.ForeignKey('usuarios.id'), nullable=False)
     criado_em = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)

@@ -5,7 +5,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).parent))
 from test_estoque_minimos import EstoqueMinimosTests
 from app.extensions import db
-from app.models import SaldoTecnico, MovimentacaoEstoque, Estoque, Usuario, Tecnico
+from app.models import SaldoTecnico, MovimentacaoEstoque, Estoque, Tecnico
 from unittest.mock import patch
 
 
@@ -112,16 +112,14 @@ class TransferenciaTecnicosTests(unittest.TestCase):
         patrimonio=SaldoTecnico.query.filter_by(item_id=3).one()
         self.enviar({f'quantidade_{patrimonio.id}':'1'})
         self.assertEqual(MovimentacaoEstoque.query.count(),0)
-        db.session.add(Usuario(id=4,nome='Financeiro',email='fin@teste.local',perfil='financeiro',senha_hash='unused'));db.session.commit()
-        self.app.config['FINANCEIRO_HABILITADO']=True
-        for uid in [2,4]:
-            with self.client.session_transaction() as s:
-                s.clear();s['_user_id']=str(uid);s['_fresh']=True
-            from flask import g
-            g.pop('_login_user',None)
-            status=self.client.get('/movimentacao_estoque/entre-tecnicos').status_code
-            if uid==4:self.assertEqual(status,403)
-            else:self.assertIn(status,[302,403])
+        with self.client.session_transaction() as session:
+            session.clear()
+            session['_user_id'] = '2'
+            session['_fresh'] = True
+        from flask import g
+        g.pop('_login_user', None)
+        self.assertIn(self.client.get('/movimentacao_estoque/entre-tecnicos').status_code, (302, 403))
+
 
 
 if __name__=='__main__': unittest.main()

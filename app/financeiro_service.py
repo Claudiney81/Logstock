@@ -58,27 +58,6 @@ def vencimento_mensal(inicial, deslocamento):
     return date(ano, mes, min(inicial.day, monthrange(ano, mes)[1]))
 
 
-def adiar_vencimento_mensal(vencimento, referencia):
-    meses = (vencimento.year - referencia.year) * 12 + vencimento.month - referencia.month
-    if meses >= 0 and vencimento == vencimento_mensal(referencia, meses):
-        return vencimento_mensal(referencia, meses + 1)
-    return vencimento_mensal(vencimento, 1)
-
-
-def fator_reajuste_comodato(numero):
-    return Decimal('1.01') ** ((numero - 1) // 12)
-
-
-def percentual_comodato_variavel(numero):
-    return Decimal('.70') if numero <= 36 else Decimal('.50')
-
-
-def previsao_comodato_reajustado(base_inicial, numero):
-    valor = (base_inicial * fator_reajuste_comodato(numero) *
-             percentual_comodato_variavel(numero)).quantize(Decimal('.01'), rounding=ROUND_HALF_UP)
-    return dinheiro(str(valor))
-
-
 def gerar_parcelas(contrato, vencimentos=None, valores=None, total_variavel=None):
     centavos, sobra = (0, 0)
     if vencimentos and valores is None and contrato.modalidade != 'comodato_variavel':
@@ -86,10 +65,8 @@ def gerar_parcelas(contrato, vencimentos=None, valores=None, total_variavel=None
     for numero in range(1, contrato.quantidade_parcelas + 1):
         valor = contrato.base_mensal
         variavel = contrato.modalidade == 'comodato_variavel'
-        if variavel and contrato.previsao_geracao is not None:
-            valor = previsao_comodato_reajustado(valor, numero)
-        elif variavel:
-            percentual = percentual_comodato_variavel(numero)
+        if variavel:
+            percentual = Decimal('.70') if numero <= 36 else Decimal('.50')
             if valores is not None:
                 valor = valores[numero - 1] * percentual
             elif total_variavel is not None:
@@ -126,22 +103,7 @@ def resumo(parcelas):
         'previsao': sum((p.previsao for p in parcelas), ZERO),
         'apurado': sum((p.valor_real for p in parcelas if p.valor_real is not None), ZERO),
         'recebido': sum((r.valor for p in parcelas for r in p.recebimentos), ZERO),
-        'desconto': sum((p.desconto for p in parcelas), ZERO),
-        'juros': sum((p.juros or ZERO for p in parcelas), ZERO),
-        'diferenca_recebimento': sum((p.diferenca_recebimento for p in parcelas), ZERO),
         'aberto': sum((p.valor_real for p in parcelas if p.valor_real is not None and not p.recebimentos), ZERO),
         'atrasado': sum((p.valor_real for p in parcelas if p.valor_real is not None and not p.recebimentos and p.vencimento < hoje), ZERO),
         'aguardando': sum(p.valor_real is None and not p.recebimentos for p in parcelas),
-    }
-
-
-def resumo_contrato(contrato):
-    valores = resumo(contrato.parcelas)
-    pendente = sum((p.previsao for p in contrato.parcelas if p.valor_real is None), ZERO)
-    total = contrato.valor_total if contrato.valor_total is not None else valores['previsao']
-    descontos_concedidos = sum((p.desconto_concedido or ZERO for p in contrato.parcelas), ZERO)
-    soma = valores['apurado'] + pendente + descontos_concedidos - valores['juros']
-    return {
-        **valores, 'total': total, 'soma_parcelas': soma,
-        'divergente': contrato.modalidade != 'comodato_variavel' and total != soma,
     }

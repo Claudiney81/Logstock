@@ -44,7 +44,9 @@
 
 {% if cliente_selecionado and request.args.get('quadro') %}
 <a class="btn btn-outline-primary mb-3 no-print" href="{{ url_for('financeiro.relatorios', **args_lista) }}">Voltar</a>
-{% elif not (request.args.get('quadro') or request.args.get('contrato_id') or request.args.get('contrato')) %}
+{% elif not relatorio_geral and (request.args.get('contrato_id') or request.args.get('contrato')) and parcelas and parcelas[0].contrato.cliente_id %}
+<a class="btn btn-outline-primary mb-3 no-print" href="{{ url_for('financeiro.relatorios', cliente_id=parcelas[0].contrato.cliente_id, inicio=request.args.get('inicio'), fim=request.args.get('fim'), tipo=request.args.get('tipo'), visao=request.args.get('visao')) }}">Ver relatório de todos os contratos do cliente</a>
+{% elif not request.args.get('quadro') %}
 <a class="btn btn-outline-primary mb-3 no-print" href="{{ url_for('financeiro.relatorios', quadro='completo', inicio=request.args.get('inicio'), fim=request.args.get('fim')) }}">Geral</a>
 {% endif %}
 {% if lista_clientes and not relatorio_geral and not mostrar_opcoes %}
@@ -182,12 +184,6 @@
   {% for chave, rotulo in [('recebido', 'Total recebido'), ('aberto', 'Total a receber'), ('atrasado', 'Total em atraso')] %}
   <div class="fin-metric" data-fin-metric="{{ chave }}"><span>{{ rotulo }}{% if chave == 'aberto' %}<small data-fin-help hidden>O total a receber inclui as parcelas em atraso.{% if mostrar_medicao %} Parcelas aguardando medição entram nesse total depois que o valor for informado.{% endif %}</small>{% endif %}</span><strong>{{ totais[chave]|brl }}</strong></div>
   {% endfor %}
-  {% if totais.desconto %}
-  <div class="fin-metric" data-fin-metric="desconto"><span>Descontos</span><strong>{{ totais.desconto|brl }}</strong></div>
-  {% endif %}
-  {% if totais.juros %}
-  <div class="fin-metric" data-fin-metric="juros"><span>Juros</span><strong>{{ totais.juros|brl }}</strong></div>
-  {% endif %}
   {% if mostrar_medicao %}<div class="fin-metric" data-fin-metric="aguardando"><span>Parcelas aguardando medição</span><strong>{{ totais.aguardando }}</strong></div>{% endif %}
 </div>
 {% endif %}
@@ -230,7 +226,6 @@
 </section>
 {% endif %}
 {% if not sintetico and not lista_clientes %}
-{% from 'financeiro/_resumo_contrato.html' import saldos with context %}
 {% for grupo in parcelas|groupby('contrato_id') %}
 {% set contrato = grupo.list[0].contrato %}
 {% set tem_observacoes = grupo.list|selectattr('observacao')|list|length > 0 %}
@@ -242,18 +237,15 @@
 <h2 class="h5">{{ contrato.nome_cliente }}</h2>
 <p class="small fin-muted">{% if not contrato.codigo_importado %}Contrato {{ contrato.codigo }} &middot; {% endif %}{{ modalidades_financeiras[contrato.modalidade] }}</p>
 {% endif %}
-{{ saldos(contrato) }}
-{% set tem_descontos = grupo.list|selectattr('desconto')|list %}
-{% set tem_juros = grupo.list|selectattr('juros')|list %}
-<table class="table fin-table"><thead><tr><th>{{ "Data do pagamento" if tipo_relatorio == "recebimentos" else "Vencimento" }}</th><th>Parcela</th><th>Valor da parcela</th><th>Recebido</th>{% if tem_descontos %}<th>Desconto</th>{% endif %}{% if tem_juros %}<th>Juros</th>{% endif %}<th>Situação</th>{% if tem_observacoes %}<th scope="col">Observação</th>{% endif %}</tr></thead><tbody>
+<table class="table fin-table"><thead><tr><th>{{ "Data do pagamento" if tipo_relatorio == "recebimentos" else "Vencimento" }}</th><th>Parcela</th>{% if not resumo_por_modelo %}<th>Modelo de negócio</th>{% endif %}<th>Valor previsto</th><th>Valor da parcela</th><th>Recebido</th><th>Situação</th>{% if tem_observacoes %}<th scope="col">Observação</th>{% endif %}</tr></thead><tbody>
 {% for p in grupo.list|sort(attribute='numero') %}<tr>
 <td>{{ (p.recebimentos[0].data_pagamento if tipo_relatorio == 'recebimentos' and p.recebimentos else p.vencimento).strftime('%d/%m/%Y') }}</td>
 <td class="report-installment"><strong>{{ "%02d"|format(p.numero) }}</strong></td>
+{% if not resumo_por_modelo %}<td>{{ modalidades_financeiras[contrato.modalidade] }}</td>{% endif %}
+<td>{{ p.previsao|brl }}</td>
 <td>{{ p.valor_real|brl if p.valor_real is not none else '' }}</td>
 <td>{{ (p.recebimentos|sum(attribute='valor'))|brl if p.recebimentos else '' }}</td>
-{% if tem_descontos %}<td>{{ p.desconto|brl if p.desconto else '' }}</td>{% endif %}
-{% if tem_juros %}<td>{{ p.juros|brl if p.juros else '' }}</td>{% endif %}
-<td>{% set situacao = situacao_financeira(p) %}{{ 'Quitada com desconto' if p.recebimentos and p.desconto else (situacao if situacao == 'Aguardando apuração' and not mostrar_medicao else situacoes_relatorio[situacao]) }}</td>
+<td>{% set situacao = situacao_financeira(p) %}{{ situacao if situacao == 'Aguardando apuração' and not mostrar_medicao else situacoes_relatorio[situacao] }}</td>
 {% if tem_observacoes %}<td class="text-break">{{ p.observacao or '' }}</td>{% endif %}
 </tr>{% endfor %}
 </tbody></table></div>
