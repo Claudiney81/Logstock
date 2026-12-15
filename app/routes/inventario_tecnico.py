@@ -39,7 +39,7 @@ def _filtrar_saldo_empresa_geral(query):
     return query
 
 
-def buscar_saldo_tecnico(tecnico_id, tipo_estoque, categoria, tipo_servico_id=None, cliente_id=None):
+def buscar_saldo_tecnico(tecnico_id, tipo_estoque, categoria, tipo_servico_id=None, cliente_id=None, filtro_itens='geral'):
 
     if not tecnico_id:
         return []
@@ -52,7 +52,7 @@ def buscar_saldo_tecnico(tecnico_id, tipo_estoque, categoria, tipo_servico_id=No
     # ==================================================
     if categoria in ['FERRAMENTA', 'EPI']:
 
-        return (
+        saldos_equipamento = (
             db.session.query(
                 Item.id.label('item_id'),
                 Item.codigo.label('codigo'),
@@ -66,7 +66,7 @@ def buscar_saldo_tecnico(tecnico_id, tipo_estoque, categoria, tipo_servico_id=No
                 EquipamentoTecnico.tecnico_id == tecnico_id,
                 EquipamentoTecnico.status == 'tecnico',
                 func.upper(Item.categoria) == categoria,
-                EquipamentoTecnico.quantidade > 0
+                EquipamentoTecnico.quantidade >= 0
             )
             .group_by(
                 Item.id,
@@ -78,6 +78,15 @@ def buscar_saldo_tecnico(tecnico_id, tipo_estoque, categoria, tipo_servico_id=No
             .order_by(Item.descricao)
             .all()
         )
+        saldo_por_item = {s.item_id: int(s.quantidade or 0) for s in saldos_equipamento}
+        itens = Item.query.filter(func.upper(Item.categoria) == categoria).order_by(Item.descricao).all()
+        resultados = [SimpleNamespace(item_id=i.id, codigo=i.codigo, descricao=i.descricao,
+            unidade=i.unidade, categoria=i.categoria, quantidade=saldo_por_item.get(i.id, 0)) for i in itens]
+        if filtro_itens == 'com_saldo':
+            resultados = [i for i in resultados if i.quantidade > 0]
+        elif filtro_itens == 'sem_saldo':
+            resultados = [i for i in resultados if i.quantidade <= 0]
+        return resultados
 
     # ==================================================
     # MATERIAIS
@@ -99,7 +108,6 @@ def buscar_saldo_tecnico(tecnico_id, tipo_estoque, categoria, tipo_servico_id=No
         .filter(
             SaldoTecnico.tecnico_id == tecnico_id,
             SaldoTecnico.tipo_estoque == tipo_estoque,
-            SaldoTecnico.quantidade > 0,
             func.upper(Item.categoria) == categoria
         )
     )
@@ -122,7 +130,7 @@ def buscar_saldo_tecnico(tecnico_id, tipo_estoque, categoria, tipo_servico_id=No
         else:
             return []
 
-    return (
+    saldos = (
         query_saldo
         .group_by(
             Item.id,
@@ -134,6 +142,24 @@ def buscar_saldo_tecnico(tecnico_id, tipo_estoque, categoria, tipo_servico_id=No
         .order_by(Item.descricao)
         .all()
     )
+
+    # A lista parte do cadastro de itens para que produtos sem saldo também
+    # possam ser conferidos. O saldo é agregado conforme os filtros escolhidos.
+    saldo_por_item = {s.item_id: int(s.quantidade or 0) for s in saldos}
+    itens = Item.query.filter(func.upper(Item.categoria) == categoria).order_by(Item.descricao).all()
+    resultados = [
+        SimpleNamespace(
+            item_id=item.id, codigo=item.codigo, descricao=item.descricao,
+            unidade=item.unidade, categoria=item.categoria,
+            quantidade=saldo_por_item.get(item.id, 0)
+        )
+        for item in itens
+    ]
+    if filtro_itens == 'com_saldo':
+        resultados = [item for item in resultados if item.quantidade > 0]
+    elif filtro_itens == 'sem_saldo':
+        resultados = [item for item in resultados if item.quantidade <= 0]
+    return resultados
 
 
 # ========== NOVO INVENTÁRIO ==========
@@ -158,6 +184,9 @@ def registrar_inventario():
     tipo_servico_id = request.values.get('tipo_servico_id', type=int)
     cliente_id = request.values.get('cliente_id', type=int)
     responsavel = request.values.get('responsavel', '')
+    filtro_itens = request.values.get('filtro_itens', 'geral')
+    if filtro_itens not in ('geral', 'com_saldo', 'sem_saldo'):
+        filtro_itens = 'geral'
 
     categoria = request.values.get('categoria', 'MATERIAL').strip().upper()
 
@@ -182,7 +211,8 @@ def registrar_inventario():
         tipo_estoque=tipo_estoque,
         categoria=categoria,
         tipo_servico_id=tipo_servico_id,
-        cliente_id=cliente_id
+        cliente_id=cliente_id,
+        filtro_itens=filtro_itens
     )
 
     if request.method == 'POST' and request.form.get('acao') == 'registrar':
@@ -343,7 +373,8 @@ def registrar_inventario():
         cliente_id=cliente_id,
         responsavel=responsavel,
         saldo_tecnico=saldo_tecnico,
-        categoria=categoria
+        categoria=categoria,
+        filtro_itens=filtro_itens
     )
 
 
@@ -356,6 +387,9 @@ def formulario_contagem():
     tipo_servico_id = request.args.get('tipo_servico_id', type=int)
     cliente_id = request.args.get('cliente_id', type=int)
     responsavel = request.args.get('responsavel', '')
+    filtro_itens = request.args.get('filtro_itens', 'geral')
+    if filtro_itens not in ('geral', 'com_saldo', 'sem_saldo'):
+        filtro_itens = 'geral'
     categoria = request.args.get('categoria', 'MATERIAL').strip().upper()
 
     tecnico = Tecnico.query.get(tecnico_id) if tecnico_id else None
@@ -366,7 +400,8 @@ def formulario_contagem():
         tipo_estoque=tipo_estoque,
         categoria=categoria,
         tipo_servico_id=tipo_servico_id,
-        cliente_id=cliente_id
+        cliente_id=cliente_id,
+        filtro_itens=filtro_itens
     )
 
     itens_virtual = []
@@ -397,7 +432,8 @@ def formulario_contagem():
     return render_template(
         'inventario_tecnico/formulario.html',
         inventario=inventario_virtual,
-        modo_impressao=True
+        modo_impressao=True,
+        filtro_itens=filtro_itens
     )
 
 
