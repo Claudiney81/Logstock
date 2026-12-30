@@ -14,13 +14,12 @@
   </form>
 </section>
 <section class="fin-panel">
-  <h2 class="h5">Modelos de negócio</h2>
+  <h2 class="h5">Modelos de negócio cadastrados</h2>
   <ul class="list-group list-group-flush fin-modelos">
   {% for codigo, nome in nomes.items() %}
     <li class="list-group-item d-flex flex-wrap align-items-center justify-content-between gap-2">
       <span class="text-break">{{ nome }}</span>
-      {% if codigo in usados %}<small class="text-body-secondary">Em uso nos contratos</small>
-      {% elif codigo not in padroes %}
+      {% if codigo not in usados and codigo not in padroes %}
       <form method="post" data-draft-off onsubmit="return confirm('Excluir este modelo de negócio?')">
         <input type="hidden" name="csrf_token" value="{{ financeiro_token() }}">
         <input type="hidden" name="acao" value="excluir">

@@ -69,7 +69,8 @@ class FinanceiroTests(unittest.TestCase):
         self.post(url, acao='excluir', codigo=codigo)
         self.assertEqual(NomeModeloFinanceiro.query.one().nome, 'Projetos')
         tela = self.client.get(url).text
-        self.assertIn('Em uso nos contratos', tela)
+        self.assertNotIn('Em uso nos contratos', tela)
+        self.assertIn('Modelos de negócio cadastrados', tela)
         self.assertIn('Cadastrar modelo', tela)
         self.assertNotIn('Padrão do sistema', tela)
         self.assertNotIn('Novos tipos usam', tela)
