@@ -103,7 +103,7 @@ def acesso(operacao):
 def nomes_modelos():
     if 'nomes_modelos_financeiros' not in g:
         g.nomes_modelos_financeiros = {**MODELOS_NEGOCIO, **{
-            item.codigo: item.nome for item in NomeModeloFinanceiro.query.all() if item.codigo in MODELOS_NEGOCIO
+            item.codigo: item.nome for item in NomeModeloFinanceiro.query.all() if item.codigo in MODELOS_NEGOCIO or item.codigo.startswith("tipo_")
         }}
         g.nomes_modelos_financeiros['venda_avulsa'] = MODELOS_NEGOCIO['venda_avulsa']
     return g.nomes_modelos_financeiros
@@ -234,7 +234,7 @@ def filtros(args=None, carregar_relacoes=False, incluir_pendentes_por_vencimento
         query = query.filter(ContratoFinanceiro.cliente_id.is_(None),
                              ContratoFinanceiro.cliente == cliente_legado)
     if modalidade:
-        if modalidade not in MODALIDADES:
+        if modalidade not in nomes_modalidades():
             raise ValueError('Modelo de negócio inválido.')
         equivalentes = [antigo for antigo, atual in MODELOS_LEGADOS.items() if atual == modalidade]
         query = query.filter(ContratoFinanceiro.modalidade.in_([modalidade, *equivalentes]))
@@ -317,7 +317,12 @@ def novo():
                 raise ValueError('Selecione um cliente ativo do cadastro.')
             cliente = cadastro.nome
             modalidade = request.form.get('modalidade')
-            if not codigo or len(codigo) > 80 or not cliente or len(cliente) > 160 or modalidade not in MODALIDADES:
+            # Serializa a criação do contrato com a exclusão do tipo.
+            valido = modalidade in MODALIDADES or (
+                modalidade and modalidade.startswith('tipo_') and
+                NomeModeloFinanceiro.query.filter_by(codigo=modalidade).with_for_update().first() is not None
+            )
+            if not codigo or len(codigo) > 80 or not cliente or len(cliente) > 160 or not valido:
                 raise ValueError('Informe código, cliente e modelo de negócio válidos.')
             fixo = modalidade == 'comodato_fixo'
             variavel = modalidade == 'comodato_variavel'
@@ -2146,27 +2151,42 @@ def cadastros():
 def editar_modelos_negocio():
     nomes = nomes_modelos()
     if request.method == 'POST':
-        codigo = request.form.get('codigo')
-        nome = request.form.get('nome', '').strip()
-        if codigo not in MODELOS_NEGOCIO:
-            abort(404)
-        if not nome or len(nome) > 80:
-            flash('Informe um nome com até 80 caracteres.', 'danger')
-        elif any(outro != codigo and normalizar_busca(atual) == normalizar_busca(nome)
-                 for outro, atual in nomes.items()):
-            flash('Esse nome já está em uso.', 'danger')
-        else:
-            try:
-                db.session.merge(NomeModeloFinanceiro(codigo=codigo, nome=nome))
-                db.session.commit()
-            except IntegrityError:
+        acao = request.form.get('acao')
+        if acao == 'excluir':
+            codigo = request.form.get('codigo', '')
+            if not codigo.startswith('tipo_'):
+                abort(400)
+            tipo = NomeModeloFinanceiro.query.filter_by(codigo=codigo).with_for_update().first_or_404()
+            if ContratoFinanceiro.query.filter_by(modalidade=codigo).first():
                 db.session.rollback()
+                flash('Este tipo possui contratos e não pode ser excluído.', 'warning')
+            else:
+                db.session.delete(tipo)
+                db.session.commit()
+                flash('Tipo de negócio excluído.', 'success')
+        elif acao == 'cadastrar':
+            nome = ' '.join(request.form.get('nome', '').split())
+            if not nome or len(nome) > 80:
+                flash('Informe um nome com até 80 caracteres.', 'danger')
+            elif any(normalizar_busca(atual) == normalizar_busca(nome) for atual in nomes.values()):
                 flash('Esse nome já está em uso.', 'danger')
             else:
-                g.pop('nomes_modelos_financeiros', None)
-                flash('Nome atualizado.', 'success')
+                try:
+                    db.session.add(NomeModeloFinanceiro(codigo='tipo_' + uuid4().hex, nome=nome))
+                    db.session.commit()
+                except IntegrityError:
+                    db.session.rollback()
+                    flash('Esse nome já está em uso.', 'danger')
+                else:
+                    flash('Tipo de negócio cadastrado.', 'success')
+        else:
+            abort(400)
+        g.pop('nomes_modelos_financeiros', None)
         return redirect(url_for('financeiro.editar_modelos_negocio'))
-    return render_template('financeiro/modelos_negocio.html', nomes=nomes)
+
+    usados = {codigo for codigo, in db.session.query(ContratoFinanceiro.modalidade).distinct()}
+    return render_template('financeiro/modelos_negocio.html', nomes=nomes,
+                           padroes=MODELOS_NEGOCIO, usados=usados)
 
 
 @bp.route('/cadastros/<tipo>',methods=['GET','POST'])

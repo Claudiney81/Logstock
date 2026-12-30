@@ -5,5 +5,6 @@
   {% for chave, nome in [('fornecedores', 'Fornecedores'), ('formas_pagamento', 'Formas de pagamento')] %}
     {{ aba_link(nome, url_for('financeiro.cadastro_auxiliar', tipo=chave), tipo == chave) }}
   {% endfor %}
+  {{ aba_link('Tipos de negócio', url_for('financeiro.editar_modelos_negocio'), request.endpoint == 'financeiro.editar_modelos_negocio') }}
 </nav>
 {% endif %}

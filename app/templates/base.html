@@ -996,11 +996,8 @@
               <li><a class="dropdown-item{{ ' active' if em_relatorios }}" href="{{ url_for('financeiro.relatorios', quadro='completo', visao='detalhado') }}"{% if em_relatorios %} aria-current="page"{% endif %}><i class="bi bi-bar-chart me-2" aria-hidden="true"></i>Relatórios</a></li>
               {% endif %}
               <li><hr class="dropdown-divider"></li>
-              {% set em_cadastros = em_clientes or pagina in ['financeiro.cadastros', 'financeiro.cadastro_auxiliar', 'financeiro.editar_cadastro_auxiliar'] %}
+              {% set em_cadastros = em_clientes or pagina in ['financeiro.editar_modelos_negocio', 'financeiro.cadastros', 'financeiro.cadastro_auxiliar', 'financeiro.editar_cadastro_auxiliar'] %}
               <li><a class="dropdown-item{{ ' active' if em_cadastros }}" href="{{ url_for('financeiro.clientes') }}"{% if em_cadastros %} aria-current="page"{% endif %}><i class="bi bi-people me-2" aria-hidden="true"></i>Cadastros</a></li>
-              {% if financeiro_permitido('cadastros') %}
-              <li><a class="dropdown-item{{ ' active' if pagina == 'financeiro.editar_modelos_negocio' }}" href="{{ url_for('financeiro.editar_modelos_negocio') }}"{% if pagina == 'financeiro.editar_modelos_negocio' %} aria-current="page"{% endif %}><i class="bi bi-tags me-2" aria-hidden="true"></i>Modelos de negócio</a></li>
-              {% endif %}
             </ul>
           </li>
           {% elif current_user.is_authenticated and config.FINANCEIRO_HABILITADO %}

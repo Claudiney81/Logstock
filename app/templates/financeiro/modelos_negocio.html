@@ -1,17 +1,37 @@
 {% extends 'financeiro/base.html' %}
-{% block fin_title %}Modelos de negócio{% endblock %}
+{% block fin_title %}Cadastros{% endblock %}
 {% block fin_content %}
+{% include 'financeiro/_abas_cadastros.html' %}
 <section class="fin-panel">
-  {% for codigo, nome in nomes.items() %}
-  <form method="post" class="row g-2 align-items-end{% if not loop.last %} mb-3{% endif %}" data-draft-off>
+  <form method="post" class="row g-2 align-items-end" data-draft-off>
     <input type="hidden" name="csrf_token" value="{{ financeiro_token() }}">
-    <input type="hidden" name="codigo" value="{{ codigo }}">
-    <div class="col-sm-8 col-lg-5">
-      <label class="form-label" for="modelo-{{ codigo }}">{{ nome }}</label>
-      <input class="form-control" id="modelo-{{ codigo }}" name="nome" value="{{ nome }}" maxlength="80" required>
+    <input type="hidden" name="acao" value="cadastrar">
+    <div class="col-sm-7 col-lg-5">
+      <label class="form-label" for="nome">Novo tipo de negócio</label>
+      <input class="form-control" id="nome" name="nome" placeholder="Ex. Instalação elétrica" maxlength="80" required>
     </div>
-    <div class="col-auto"><button class="btn btn-outline-primary">Salvar</button></div>
+    <div class="col-auto"><button class="btn btn-primary">Cadastrar tipo</button></div>
   </form>
+  <p class="fin-muted mt-2 mb-0">Novos tipos usam parcelas de valor definido. Para preservar o histórico, os nomes não podem ser alterados.</p>
+</section>
+<section class="fin-panel">
+  <h2 class="h5">Tipos de negócio</h2>
+  <ul class="list-group list-group-flush fin-tipos">
+  {% for codigo, nome in nomes.items() %}
+    <li class="list-group-item d-flex flex-wrap align-items-center justify-content-between gap-2">
+      <span class="text-break">{{ nome }}</span>
+      {% if codigo in padroes %}<small class="text-body-secondary">Padrão do sistema</small>
+      {% elif codigo in usados %}<small class="text-body-secondary">Em uso nos contratos</small>
+      {% else %}
+      <form method="post" data-draft-off onsubmit="return confirm('Excluir este tipo de negócio?')">
+        <input type="hidden" name="csrf_token" value="{{ financeiro_token() }}">
+        <input type="hidden" name="acao" value="excluir">
+        <input type="hidden" name="codigo" value="{{ codigo }}">
+        <button class="btn btn-sm btn-outline-danger" aria-label="Excluir {{ nome }}">Excluir</button>
+      </form>
+      {% endif %}
+    </li>
   {% endfor %}
+  </ul>
 </section>
 {% endblock %}
