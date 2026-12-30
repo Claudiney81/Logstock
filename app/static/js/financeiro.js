@@ -25,6 +25,8 @@ document.addEventListener('draft:restored', evento => {
 
 document.addEventListener('DOMContentLoaded', () => {
   document.querySelectorAll(campoMonetarioFinanceiro).forEach(formatarCampoMonetario);
+  document.querySelectorAll('#filtros-lancamentos select[name="situacao"], #filtros-lancamentos select[name="modalidade"]')
+    .forEach(campo => campo.addEventListener('change', () => campo.form.requestSubmit()));
   if (!window.bootstrap?.Tooltip) return;
   document.querySelectorAll('.fin-workspace [data-fin-help]').forEach(source => {
     const button = document.createElement('button');

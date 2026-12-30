@@ -1,6 +1,8 @@
 <div class="fin-metrics">
-{% for chave,nome in [('previsao','Valor previsto'),('apurado','Valor real apurado'),('recebido','Recebido'),('aberto','Em aberto'),('atrasado','Em atraso')] %}
-<div class="fin-metric"><span>{{ (rotulos_metricas|default({})).get(chave,nome) }}</span><strong>{{ totais[chave]|brl }}</strong></div>
+{% for chave,nome in [('previsao','Valor previsto'),('apurado','Valor real apurado'),('recebido','Recebido'),('aberto','Em aberto'),('atrasado','Em atraso')] if chave != 'previsao' or mostrar_previsao|default(false) %}
+<div class="fin-metric" data-fin-metric="{{ chave }}"><span>{{ (rotulos_metricas|default({})).get(chave,nome) }}</span><strong>{{ totais[chave]|brl }}</strong></div>
 {% endfor %}
-<div class="fin-metric"><span>Aguardando medição</span><strong>{{ totais.aguardando }} parcela(s)</strong></div>
+{% if mostrar_medicao|default(true) %}
+<div class="fin-metric" data-fin-metric="aguardando"><span>Aguardando medição</span><strong>{{ totais.aguardando }} {{ 'parcela' if totais.aguardando == 1 else 'parcelas' }}</strong></div>
+{% endif %}
 </div>

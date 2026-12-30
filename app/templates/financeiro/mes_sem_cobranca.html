@@ -1,9 +1,11 @@
 {% extends 'financeiro/base.html' %}
 {% block fin_title %}Sistema inoperante{% endblock %}
 {% block fin_acoes %}
-<a class="btn btn-outline-secondary" href="{{ url_for('financeiro.lancamento', parcela_id=parcela.id) }}">Voltar</a>
+<a data-voltar class="btn btn-outline-secondary" href="{{ url_for('financeiro.lancamento', parcela_id=p.id, acao='receber' if financeiro_permitido('receber') else 'editar') }}">Voltar</a>
 {% endblock %}
 {% block fin_content %}
+{% set aba = 'inoperante' %}
+{% include 'financeiro/_abas_parcela.html' %}
 <section class="fin-panel">
   <h2 class="fin-contract-title">{{ parcela.contrato.nome_cliente }}</h2>
   {% if bloqueio %}

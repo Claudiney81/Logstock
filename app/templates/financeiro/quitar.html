@@ -1,10 +1,21 @@
 {% extends 'financeiro/base.html' %}
-{% block fin_title %}Registrar pagamento do contrato{% endblock %}
+{% block fin_title %}{{ 'Antecipar pagamento' if antecipar else 'Quitar contrato' }}{% endblock %}
 {% block fin_content %}
+{% if p and contrato.modalidade != 'comodato_variavel' %}
+  {% set aba = 'antecipar' if antecipar else 'quitar' %}
+  {% include 'financeiro/_abas_parcela.html' %}
+{% endif %}
 <form method="post" class="fin-panel" data-draft-off>
   <input type="hidden" name="csrf_token" value="{{ financeiro_token() }}">
   <input type="hidden" name="versoes" value="{{ versoes }}">
   <h2 class="h5">{{ contrato.nome_cliente }} · {{ contrato.codigo }}</h2>
+  {% if antecipar %}<p>Informe o valor já recebido. O pagamento começa pela parcela em aberto mais antiga.</p>{% endif %}
+  {% if sem_medicao %}
+  <p>Somente o saldo apurado pode ser pago. As parcelas sem medição ({{ sem_medicao|length }}) continuarão em aberto, inclusive na quitação com desconto.</p>
+  {% if not abertas %}
+  <p>Não há saldo apurado. Registre a leitura ou o pagamento na parcela correspondente.</p>
+  {% endif %}
+  {% endif %}
   {% if abertas %}
   <table class="table fin-table"><thead><tr><th>Parcela</th><th>Vencimento</th><th>Saldo</th></tr></thead>
   <tbody>{% for p in abertas %}<tr><td>{{ p.numero }}</td><td>{{ p.vencimento.strftime('%d/%m/%Y') }}</td><td>{{ p.valor_real|brl if p.valor_real is not none else 'A apurar' }}</td></tr>{% endfor %}</tbody></table>
@@ -13,8 +24,9 @@
   {% elif abertas %}
   <p>Total a receber <strong>{{ total|brl }}</strong></p>
   <label class="form-label" for="valor">Valor recebido (R$)</label>
-  <input class="form-control mb-2" id="valor" name="valor" inputmode="decimal" value="{{ total }}" required aria-describedby="valor-ajuda">
+  <input class="form-control mb-2" id="valor" name="valor" inputmode="decimal" value="{{ '' if antecipar else total }}" required aria-describedby="valor-ajuda">
   <p class="form-text" id="valor-ajuda">Um pagamento parcial cobre as parcelas por ordem de vencimento. Se sobrar parte de uma parcela, a diferença vai para o mês seguinte ao último vencimento do contrato.</p>
+  {% if not antecipar %}
   <details class="mb-3">
     <summary>Quitar com desconto</summary>
     <p class="form-text">Use quando a empresa aceitou um valor menor para encerrar o saldo. A diferença ficará registrada como desconto nos relatórios.</p>
@@ -23,6 +35,7 @@
       Confirmar quitação com desconto
     </label>
   </details>
+  {% endif %}
   <div class="mb-3" id="campo-motivo-diferenca" hidden>
     <label class="form-label" for="motivo-diferenca">Motivo da diferença</label>
     <textarea class="form-control" id="motivo-diferenca" name="motivo_diferenca" rows="2" maxlength="500" disabled></textarea>
@@ -49,7 +62,7 @@
     atualizar();
   })();
   </script>
-  {% else %}<p>O saldo está quitado.</p>{% endif %}
-  <a class="btn btn-outline-secondary" href="{{ url_for('financeiro.lancamentos',contrato_id=contrato.id) }}">Voltar</a>
+  {% elif not sem_medicao %}<p>O saldo está quitado.</p>{% endif %}
+  <a data-voltar class="btn btn-outline-secondary" href="{{ url_for('financeiro.lancamento', parcela_id=p.id, acao='receber') if p else url_for('financeiro.lancamentos', contrato_id=contrato.id) }}">Voltar</a>
 </form>
 {% endblock %}

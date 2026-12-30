@@ -18,3 +18,13 @@
 <p class="text-warning-emphasis mb-2" role="alert">Recebimentos anteriores têm {{ valores.diferenca_recebimento|brl }} de diferença sem desconto registrado. Confira os pagamentos.</p>
 {% endif %}
 {% endmacro %}
+
+{% macro indicadores(contrato) %}
+{% set valores = resumo_contrato(contrato) %}
+{% set mostrar_medicao = contrato.modalidade == 'comodato_variavel' %}
+{% set total = valor_contrato_relatorio(contrato) if mostrar_medicao else valores.total %}
+{% set totais = dict(valores, apurado=total) %}
+{% set rotulos_metricas = {'apurado': 'Valor total previsto do contrato' if mostrar_medicao else 'Valor total do contrato', 'aberto':'A receber'} %}
+{% include 'financeiro/_metricas.html' %}
+{{ avisos(valores) }}
+{% endmacro %}

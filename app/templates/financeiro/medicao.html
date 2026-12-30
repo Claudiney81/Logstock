@@ -1,0 +1,36 @@
+{% extends 'financeiro/base.html' %}
+{% block fin_title %}Lançar kWh{% endblock %}
+{% block fin_content %}
+{% set aba = 'medir' %}
+{% include 'financeiro/_abas_parcela.html' %}
+<form method="post" action="{{ url_for('financeiro.apurar', parcela_id=p.id) }}" class="fin-panel" data-draft-off>
+  <input type="hidden" name="csrf_token" value="{{ financeiro_token() }}">
+  <input type="hidden" name="versao" value="{{ p.versao }}">
+  <input type="hidden" name="destino" value="lancamento">
+  <input type="hidden" name="medir" value="1">
+  <h2 class="fin-contract-title">{{ p.contrato.nome_cliente }}</h2>
+  <p>Parcela {{ p.numero }} · Vencimento {{ p.vencimento.strftime('%d/%m/%Y') }}</p>
+  <div class="row g-3">
+    <div class="col-md-4">
+      <label class="form-label" for="geracao_kwh">Geração do mês (kWh)</label>
+      <input class="form-control" id="geracao_kwh" name="geracao_kwh" inputmode="decimal" required autofocus
+             value="{{ p.geracao_kwh|string|replace('.', ',') if p.geracao_kwh is not none else '' }}"
+             data-kwh-anos="{{ (p.numero - 1) // 12 }}" data-tarifa="{{ (tarifa * 100)|int }}"
+             data-percentual="{{ (percentual_comodato_variavel(p.numero) * 100)|int }}">
+    </div>
+    <div class="col-md-4">
+      <label class="form-label" for="calculado">Valor calculado (R$)</label>
+      <input class="form-control fw-bold bg-light" id="calculado" data-valor-kwh readonly placeholder="—">
+    </div>
+  </div>
+  {% if p.contrato.tarifa_kwh is none %}
+  <small class="d-block mt-2">Sem tarifa cadastrada. Tarifa padrão em uso.</small>
+  {% endif %}
+  {% if p.valor_real is not none %}
+  <p class="mt-2 mb-0">Ao salvar, o novo valor substituirá os {{ p.valor_real|brl }} desta parcela.</p>
+  {% endif %}
+  <button class="btn btn-primary mt-3">Salvar medição</button>
+  <a data-voltar class="btn btn-outline-secondary mt-3" href="{{ url_for('financeiro.lancamento', parcela_id=p.id, acao='receber' if financeiro_permitido('receber') else 'editar') }}">Voltar</a>
+</form>
+{% include 'financeiro/_calculo_kwh.html' %}
+{% endblock %}

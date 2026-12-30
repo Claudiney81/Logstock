@@ -7,7 +7,7 @@ from app.utils.datas import hoje_local
 
 MODELOS_NEGOCIO = {
     'venda': 'Venda de sistema',
-    'venda_avulsa': 'Venda avulsa',
+    'venda_avulsa': 'Venda de material',
     'manutencao': 'Manutenção',
     'comodato_fixo': 'Comodato fixo',
     'comodato_variavel': 'Comodato variável',
@@ -73,8 +73,9 @@ def percentual_comodato_variavel(numero):
     return Decimal('.70') if numero <= 36 else Decimal('.50')
 
 
-def previsao_comodato_reajustado(base_inicial, numero):
-    valor = (base_inicial * fator_reajuste_comodato(numero) *
+def previsao_comodato_reajustado(geracao_kwh, numero, tarifa_kwh=Decimal('1')):
+    tarifa_atual = tarifa_kwh * fator_reajuste_comodato(numero)
+    valor = (geracao_kwh * tarifa_atual *
              percentual_comodato_variavel(numero)).quantize(Decimal('.01'), rounding=ROUND_HALF_UP)
     return dinheiro(str(valor))
 
@@ -87,7 +88,7 @@ def gerar_parcelas(contrato, vencimentos=None, valores=None, total_variavel=None
         valor = contrato.base_mensal
         variavel = contrato.modalidade == 'comodato_variavel'
         if variavel and contrato.previsao_geracao is not None:
-            valor = previsao_comodato_reajustado(valor, numero)
+            valor = previsao_comodato_reajustado(valor, numero, contrato.tarifa_kwh or Decimal('1'))
         elif variavel:
             percentual = percentual_comodato_variavel(numero)
             if valores is not None:
@@ -133,6 +134,61 @@ def resumo(parcelas):
         'atrasado': sum((p.valor_real for p in parcelas if p.valor_real is not None and not p.recebimentos and p.vencimento < hoje), ZERO),
         'aguardando': sum(p.valor_real is None and not p.recebimentos for p in parcelas),
     }
+
+
+def valor_medicao(p):
+    if p.valor_real is None:
+        return None
+    return p.valor_real + (p.desconto_concedido or ZERO) - (p.juros or ZERO)
+
+
+def variacao_medicao(previsto, apurado):
+    if not previsto or apurado is None:
+        return None
+    return (apurado - previsto) / max(previsto, apurado)
+
+
+def ajustar_previsao(valor, previsto, realizado):
+    if not previsto:
+        return valor
+    base = max(previsto, realizado)
+    return (valor * (base + realizado - previsto) / base).quantize(Decimal('.01'), rounding=ROUND_HALF_UP)
+
+
+def projecao_variavel(contrato, referencia=None, parcelas=None):
+    """Calcula cada contrato separadamente e só ajusta o saldo sem medição."""
+    if contrato.modalidade != 'comodato_variavel':
+        return None
+    parcelas = contrato.parcelas if parcelas is None else parcelas
+    medidas = [p for p in parcelas if p.valor_real is not None]
+    futuras = sorted((p for p in parcelas if p.valor_real is None), key=lambda p: p.numero)
+    previsto = sum((p.previsao for p in medidas), ZERO)
+    realizado = sum((valor_medicao(p) for p in medidas), ZERO)
+    recebido = sum((r.valor for p in medidas for r in p.recebimentos), ZERO)
+    abertas = [p for p in medidas if not p.recebimentos]
+    pendente = sum((p.valor_real for p in abertas), ZERO)
+    hoje = referencia or hoje_local()
+    atraso = sum((p.valor_real for p in abertas if p.vencimento < hoje), ZERO)
+    # Arredondar o acumulado mantém a soma das linhas igual ao saldo ajustado.
+    original = futuro = ZERO
+    por_numero = {}
+    for p in futuras:
+        original += p.previsao
+        acumulado = ajustar_previsao(original, previsto, realizado)
+        por_numero[p.numero] = acumulado - futuro
+        futuro = acumulado
+    indice = ajustar_previsao(Decimal('100'), previsto, realizado) - 100 if previsto else None
+    desempenho = (100 * realizado / previsto).quantize(Decimal('.01'), rounding=ROUND_HALF_UP) if previsto else None
+    kwh = (contrato.previsao_geracao * realizado / previsto).quantize(
+        Decimal('.01'), rounding=ROUND_HALF_UP) if contrato.previsao_geracao is not None and previsto else None
+    return dict(desempenho=desempenho, reducao=-indice if indice is not None else None,
+                inicial=previsto + original, diferenca=realizado + futuro - previsto - original,
+                medidas=len(medidas), ajustes=recebido + pendente - realizado,
+                previsto=previsto, realizado=realizado, recebido=recebido, atraso=atraso,
+                indice=indice, original=original, kwh=kwh, por_numero=por_numero,
+                usar_previsao=not previsto, mensal=next(iter(por_numero.values()), ZERO),
+                restantes=len(futuras), futuro=futuro, pendente=pendente,
+                saldo=pendente + futuro, total=realizado + futuro)
 
 
 def resumo_contrato(contrato):

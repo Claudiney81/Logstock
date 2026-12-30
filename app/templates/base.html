@@ -996,13 +996,9 @@
               <li><a class="dropdown-item{{ ' active' if em_relatorios }}" href="{{ url_for('financeiro.relatorios', quadro='completo', visao='detalhado') }}"{% if em_relatorios %} aria-current="page"{% endif %}><i class="bi bi-bar-chart me-2" aria-hidden="true"></i>Relatórios</a></li>
               {% endif %}
               <li><hr class="dropdown-divider"></li>
-              <li><h2 class="dropdown-header">Cadastros</h2></li>
-              <li><a class="dropdown-item{{ ' active' if em_clientes }}" href="{{ url_for('financeiro.clientes') }}"{% if em_clientes %} aria-current="page"{% endif %}><i class="bi bi-people me-2" aria-hidden="true"></i>Clientes</a></li>
+              {% set em_cadastros = em_clientes or pagina in ['financeiro.cadastros', 'financeiro.cadastro_auxiliar', 'financeiro.editar_cadastro_auxiliar'] %}
+              <li><a class="dropdown-item{{ ' active' if em_cadastros }}" href="{{ url_for('financeiro.clientes') }}"{% if em_cadastros %} aria-current="page"{% endif %}><i class="bi bi-people me-2" aria-hidden="true"></i>Cadastros</a></li>
               {% if financeiro_permitido('cadastros') %}
-              {% for tipo, nome, icone in [('fornecedores','Fornecedores','truck'),('formas_pagamento','Formas de pagamento','credit-card')] %}
-              {% set cadastro_ativo = pagina == 'financeiro.cadastro_auxiliar' and request.view_args.get('tipo') == tipo %}
-              <li><a class="dropdown-item{{ ' active' if cadastro_ativo }}" href="{{ url_for('financeiro.cadastro_auxiliar', tipo=tipo) }}"{% if cadastro_ativo %} aria-current="page"{% endif %}><i class="bi bi-{{ icone }} me-2" aria-hidden="true"></i>{{ nome }}</a></li>
-              {% endfor %}
               <li><a class="dropdown-item{{ ' active' if pagina == 'financeiro.editar_modelos_negocio' }}" href="{{ url_for('financeiro.editar_modelos_negocio') }}"{% if pagina == 'financeiro.editar_modelos_negocio' %} aria-current="page"{% endif %}><i class="bi bi-tags me-2" aria-hidden="true"></i>Modelos de negócio</a></li>
               {% endif %}
             </ul>

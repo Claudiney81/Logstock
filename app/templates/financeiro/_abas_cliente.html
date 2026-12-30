@@ -1,0 +1,13 @@
+{% from 'financeiro/_abas.html' import aba_link %}
+<nav class="nav nav-tabs fin-tabs no-print" aria-label="Ficha do cliente">
+  {{ aba_link('Visão geral', url_for('financeiro.cliente', cliente_id=cliente.id), request.endpoint == 'financeiro.cliente') }}
+  {% if financeiro_permitido('cadastros') %}
+    {{ aba_link('Editar cadastro', url_for('financeiro.editar_cliente', cliente_id=cliente.id), request.endpoint == 'financeiro.editar_cliente') }}
+  {% endif %}
+  {% if cliente.ativo and financeiro_permitido('contratos') %}
+    {{ aba_link('Novo contrato', url_for('financeiro.novo', cliente_id=cliente.id), request.endpoint == 'financeiro.novo') }}
+  {% endif %}
+  {% if financeiro_permitido('contratos') and financeiro_permitido('receber') %}
+    {{ aba_link('Importar lançamentos', url_for('financeiro.importar_lancamentos_cliente', cliente_id=cliente.id), request.endpoint == 'financeiro.importar_lancamentos_cliente') }}
+  {% endif %}
+</nav>

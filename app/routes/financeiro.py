@@ -1,5 +1,7 @@
+import calendar
 import csv
 import io
+import json
 import re
 import secrets
 from uuid import uuid4
@@ -24,7 +26,8 @@ from app.models import Usuario
 from app.financeiro_service import (
     FORMAS_PAGAMENTO, FORNECEDORES, MODALIDADES, MODELOS_LEGADOS, MODELOS_NEGOCIO,
     adiar_vencimento_mensal, dinheiro, data_valida, fator_reajuste_comodato,
-    gerar_parcelas, resumo, resumo_contrato, situacao, vencimento_mensal,
+    percentual_comodato_variavel, previsao_comodato_reajustado,
+    gerar_parcelas, projecao_variavel, ajustar_previsao, valor_medicao, variacao_medicao, resumo, resumo_contrato, situacao, vencimento_mensal,
 )
 from app.utils.datas import hoje_local
 from app.utils.busca import contem_busca, normalizar_busca
@@ -102,6 +105,7 @@ def nomes_modelos():
         g.nomes_modelos_financeiros = {**MODELOS_NEGOCIO, **{
             item.codigo: item.nome for item in NomeModeloFinanceiro.query.all() if item.codigo in MODELOS_NEGOCIO
         }}
+        g.nomes_modelos_financeiros['venda_avulsa'] = MODELOS_NEGOCIO['venda_avulsa']
     return g.nomes_modelos_financeiros
 
 
@@ -128,8 +132,9 @@ def contexto():
                 financeiro_pode_importar=pode_importar_dados,
                 modalidades_financeiras=nomes_modalidades() if consultar_nomes else MODALIDADES,
                 modelos_negocio=nomes_modelos() if consultar_nomes else MODELOS_NEGOCIO, situacao_financeira=situacao,
-                resumo_contrato=resumo_contrato,
+                resumo_contrato=resumo_contrato, valor_contrato_relatorio=valor_contrato_relatorio,
                 fator_reajuste_comodato=fator_reajuste_comodato,
+                percentual_comodato_variavel=percentual_comodato_variavel,
                 sugestoes_clientes=lambda: db.session.query(ClienteFinanceiro.id, ClienteFinanceiro.nome, ClienteFinanceiro.documento)
                     .order_by(ClienteFinanceiro.nome).all())
 
@@ -164,8 +169,18 @@ QUADROS_ANTIGOS = {
     'comodatos': ('Comodatos', ('comodato_fixo', 'comodato_variavel')),
     'vendas_manutencao': ('Vendas e manutenções', ('vendas', 'manutencao')),
 }
-QUADROS_COM_MEDICAO = ('', 'comodatos', 'comodato_variavel')
-FILTROS_RELATORIO_GERAL = ('quadro', 'inicio', 'fim', 'visao')
+FILTROS_RELATORIO_GERAL = ('quadro', 'inicio', 'fim', 'competencia', 'visao', 'busca', 'cliente_id', 'cliente_legado')
+
+
+def periodo_relatorio(args):
+    dados = dict(args)
+    mes = dados.get('competencia', '').strip()
+    if mes:
+        if not re.fullmatch(r'[0-9]{4}-(0[1-9]|1[0-2])', mes) or mes.startswith('0000'):
+            abort(400, 'Informe uma competência válida com mês e ano.')
+        ano, numero = map(int, mes.split('-'))
+        dados.update(inicio=f'{mes}-01', fim=f'{mes}-{calendar.monthrange(ano, numero)[1]}')
+    return dados
 
 
 def modalidades_do_quadro(quadro):
@@ -173,7 +188,7 @@ def modalidades_do_quadro(quadro):
     return [m for grupo in grupos for m in MODALIDADES_POR_QUADRO.get(grupo, ())]
 
 
-def filtros(args=None, carregar_relacoes=False):
+def filtros(args=None, carregar_relacoes=False, incluir_pendentes_por_vencimento=False):
     args = request.args if args is None else args
     query = ParcelaFinanceira.query.join(ContratoFinanceiro)
     contrato = args.get('contrato_id', args.get('contrato', '')).strip()
@@ -247,7 +262,14 @@ def filtros(args=None, carregar_relacoes=False):
             selectinload(ParcelaFinanceira.recebimentos),
         )
     parcelas = query.order_by(ParcelaFinanceira.vencimento, ParcelaFinanceira.id).all()
-    if status:
+    if incluir_pendentes_por_vencimento and status in ('A vencer', 'Vence hoje', 'Atrasado'):
+        hoje = hoje_local()
+        parcelas = [p for p in parcelas if not p.recebimentos and (
+            (status == 'A vencer' and p.vencimento > hoje) or
+            (status == 'Vence hoje' and p.vencimento == hoje) or
+            (status == 'Atrasado' and p.vencimento < hoje)
+        )]
+    elif status:
         parcelas = [p for p in parcelas if situacao(p) in situacoes]
     return parcelas
 
@@ -297,26 +319,38 @@ def novo():
             modalidade = request.form.get('modalidade')
             if not codigo or len(codigo) > 80 or not cliente or len(cliente) > 160 or modalidade not in MODALIDADES:
                 raise ValueError('Informe código, cliente e modelo de negócio válidos.')
-            quantidade = int(request.form.get('quantidade_parcelas', '0'))
-            if not 1 <= quantidade <= 600:
-                raise ValueError('O contrato deve ter entre 1 e 600 parcelas.')
+            fixo = modalidade == 'comodato_fixo'
             variavel = modalidade == 'comodato_variavel'
             nova_variavel = variavel and ('previsao_geracao' in request.form or 'tarifa_kwh' in request.form)
-            forma = None if nova_variavel else request.form.get('forma_pagamento', '').strip()[:80]
-            validar_pagamento_a_vista(forma, quantidade)
-            datas = [] if nova_variavel else request.form.getlist('vencimentos')
+            if fixo:
+                quantidade = 60
+            elif variavel:
+                quantidade = 14 * 12
+            else:
+                quantidade = int(request.form.get('quantidade_parcelas', '0'))
+            if not fixo and not 1 <= quantidade <= 600:
+                raise ValueError('O contrato deve ter entre 1 e 600 parcelas.')
+            forma = None if nova_variavel or fixo else request.form.get('forma_pagamento', '').strip()[:80]
+            if not fixo:
+                validar_pagamento_a_vista(forma, quantidade)
+            datas = [] if nova_variavel or fixo else request.form.getlist('vencimentos')
             vencimentos = [data_valida(data) for data in datas]
-            if request.form.get('calendario') and len(vencimentos) != quantidade:
+            if not fixo and request.form.get('calendario') and len(vencimentos) != quantidade:
                 raise ValueError('Preencha o vencimento de cada parcela.')
             if vencimentos and (len(vencimentos) != quantidade or vencimentos != sorted(vencimentos)):
                 raise ValueError('Informe todas as datas em ordem de vencimento.')
             inicial = vencimentos[0] if vencimentos else data_valida(request.form.get('primeiro_vencimento'))
             if inicial.year + quantidade // 12 > 9998:
                 raise ValueError('Período do contrato inválido.')
-            total = None if nova_variavel else dinheiro(request.form.get('valor_total'), opcional=True)
+            total = None if nova_variavel or fixo else dinheiro(request.form.get('valor_total'), opcional=True)
             previsao_geracao = tarifa_kwh = None
             valores = None
             valores_informados = request.form.getlist('valores_parcelas')
+            if fixo:
+                base = dinheiro(request.form.get('base_mensal'))
+                if base <= 0:
+                    raise ValueError('Informe o valor da parcela acima de zero.')
+                total = dinheiro(base * quantidade)
             if vencimentos and valores_informados:
                 valores = [dinheiro(valor) for valor in valores_informados]
                 if len(valores) != quantidade or any(valor <= 0 for valor in valores):
@@ -329,14 +363,16 @@ def novo():
                 previsao_geracao = dinheiro(request.form.get('previsao_geracao'))
                 tarifa_kwh = dinheiro(request.form.get('tarifa_kwh'))
                 if previsao_geracao <= 0 or tarifa_kwh <= 0:
-                    raise ValueError('Informe uma previsão mensal e uma tarifa de kWh acima de zero.')
+                    raise ValueError('Informe a base contratada em kWh e a tarifa por kWh acima de zero.')
                 base = previsao_geracao
-            elif vencimentos and not variavel:
+            elif vencimentos and not variavel and not fixo:
                 if total is None or total < Decimal('.01') * quantidade:
                     raise ValueError('O valor total precisa cobrir pelo menos um centavo por parcela.')
                 base = (total / quantidade).quantize(Decimal('.01'))
             elif vencimentos and variavel and total is not None:
                 base = total / quantidade
+            elif fixo:
+                pass
             else:
                 base = dinheiro(request.form.get('base_mensal'))
                 if not variavel:
@@ -381,13 +417,10 @@ def novo():
 def contrato(contrato_id):
     item = db.get_or_404(ContratoFinanceiro, contrato_id)
     eventos = EventoFinanceiro.query.join(ParcelaFinanceira).filter(
-        ParcelaFinanceira.contrato_id == item.id).order_by(EventoFinanceiro.id.desc()).all()
-    fornecedores, formas = (), ()
-    if permitido('contratos'):
-        fornecedores = opcoes_cadastro('fornecedores', FORNECEDORES, [item.fornecedor])
-        formas = opcoes_cadastro('formas_pagamento', FORMAS_PAGAMENTO, [item.forma_pagamento])
+        ParcelaFinanceira.contrato_id == item.id, EventoFinanceiro.acao != 'acordo_contrato'
+    ).order_by(EventoFinanceiro.id.desc()).all()
     return render_template('financeiro/contrato.html', contrato=item, eventos=eventos,
-                           fornecedores=fornecedores, formas_pagamento=formas,
+                           projecao_contrato=projetar_contrato(item),
                            meses_sem_cobranca=agrupar_meses_sem_cobranca(eventos))
 
 
@@ -430,13 +463,34 @@ def apurar(parcela_id):
         if parcela.recebimentos:
             raise ValueError('Parcela paga não pode ter seu valor alterado.')
         data_editada = request.form.get('vencimento')
-        valor = dinheiro(request.form.get('valor_real'), opcional=data_editada is not None and parcela.valor_real is None)
+        leitura = request.form.get('geracao_kwh', '').strip()
+        anterior_kwh = parcela.geracao_kwh
+        if 'tarifa_inicial' in request.form:
+            raise ValueError('Atualize a tela e informe somente a leitura em kWh.')
+        if request.form.get('medir') and not leitura:
+            raise ValueError('Informe a leitura em kWh.')
+        if leitura:
+            contrato = parcela.contrato
+            if contrato.modalidade != 'comodato_variavel':
+                raise ValueError('Contrato sem tarifa para cálculo por kWh.')
+            if not re.fullmatch(r'(?:[0-9]+(?:[,.][0-9]{1,2})?|[0-9]{1,3}(?:\.[0-9]{3})+,[0-9]{1,2})', leitura):
+                raise ValueError('Informe a geração em kWh com até duas casas decimais.')
+            parcela.geracao_kwh = dinheiro(leitura)
+            valor = previsao_comodato_reajustado(parcela.geracao_kwh, parcela.numero, tarifa_medicao(contrato))
+        else:
+            valor = dinheiro(request.form.get('valor_real'), opcional=data_editada is not None and parcela.valor_real is None)
+            if parcela.contrato.modalidade == 'comodato_variavel' and parcela.contrato.tarifa_kwh and valor != parcela.valor_real:
+                raise ValueError('Informe a geração do mês em kWh.')
+            if anterior_kwh is not None and valor != parcela.valor_real:
+                raise ValueError('Informe a geração do mês para alterar o valor.')
         motivo = request.form.get('observacao', '').strip()
+        if leitura and request.form.get('medir') == '1':
+            motivo = f'Medição mensal. Tarifa inicial usada: R$ {tarifa_medicao(contrato)}/kWh.'
         nota = request.form.get('nota_kit', parcela.nota_kit or '').strip()
         if nota != (parcela.nota_kit or ''):
             validar_nota_fiscal(nota)
         vencimento = data_valida(data_editada) if data_editada is not None else parcela.vencimento
-        if parcela.valor_real == valor and (parcela.nota_kit or '') == nota and parcela.vencimento == vencimento:
+        if anterior_kwh == parcela.geracao_kwh and parcela.valor_real == valor and (parcela.nota_kit or '') == nota and parcela.vencimento == vencimento:
             flash('Nenhuma alteração: valor e nota já estão salvos.', 'info')
             destino = ('financeiro.lancamento' if request.form.get('destino') == 'lancamento'
                        else 'financeiro.contrato')
@@ -452,14 +506,16 @@ def apurar(parcela_id):
                 anterior if anterior is not None else parcela.previsao
             )
             if soma != contrato.valor_total:
-                raise ValueError('A soma das parcelas precisa ser igual ao valor contratado. Use Reorganizar parcelas em aberto para redistribuir o saldo.')
+                raise ValueError('A soma das parcelas precisa ser igual ao valor contratado. Use Editar parcelas → Ajustar parcelamento para redistribuir o saldo.')
         anterior_vencimento = parcela.vencimento
         nota_anterior = parcela.nota_kit or ''
         parcela.valor_real = valor
         parcela.vencimento = vencimento
         parcela.nota_kit = nota
         parcela.versao += 1
-        if anterior != valor or nota_anterior != nota:
+        if anterior_kwh != parcela.geracao_kwh:
+            motivo = f'Geração mensal: {parcela.geracao_kwh} kWh. {motivo}'
+        if anterior != valor or nota_anterior != nota or anterior_kwh != parcela.geracao_kwh:
             registrar_evento(parcela, 'apuracao', f'Valor anterior: {anterior}; novo: {valor}. {motivo}')
         if anterior_vencimento != vencimento:
             db.session.add(EventoFinanceiro(parcela_id=parcela.id, usuario_id=current_user.id,
@@ -468,7 +524,7 @@ def apurar(parcela_id):
         flash('Parcela atualizada.', 'success')
         if resumo_contrato(parcela.contrato)['divergente']:
             flash('A soma das parcelas difere do valor contratado. Confira o resumo do contrato.', 'warning')
-        if request.form.get('proximo') == 'receber' and valor is not None and permitido('receber'):
+        if permitido('receber') and request.form.get('destino') == 'lancamento' and parcela.valor_real is not None:
             return redirect(url_for('financeiro.lancamento', parcela_id=parcela_id, acao='receber'))
     except (ValueError, StaleDataError) as erro:
         db.session.rollback()
@@ -486,7 +542,14 @@ def receber(parcela_id):
     try:
         validar_versao(parcela)
         if parcela.valor_real is None:
-            raise ValueError('Informe o valor real antes de registrar o recebimento.')
+            if parcela.contrato.modalidade != 'comodato_variavel' or not permitido('apurar'):
+                raise ValueError('Informe o valor real antes de registrar o recebimento.')
+            if request.form.get('registrar_leitura') != '1':
+                raise ValueError('Atualize a página e confirme o valor recebido pela leitura.')
+            parcela.valor_real = dinheiro(request.form.get('valor'))
+            if parcela.valor_real <= 0:
+                raise ValueError('Informe um recebimento positivo.')
+            registrar_evento(parcela, 'apuracao', f'Valor apurado no pagamento: {parcela.valor_real:.2f}.')
         if parcela.recebimentos:
             raise ValueError('Esta parcela já está paga.')
         valor = dinheiro(request.form.get('valor'))
@@ -603,6 +666,8 @@ def corrigir_recebimento(parcela_id):
 
 
 def registrar_recebimento(parcela, valor, data, *, desconto=0):
+    if parcela.contrato.modalidade == 'comodato_variavel' and parcela.contrato.tarifa_kwh and parcela.geracao_kwh is None:
+        raise ValueError('Registre a leitura em kWh antes do recebimento.')
     parcela.versao += 1
     db.session.add(RecebimentoFinanceiro(parcela_id=parcela.id, valor=valor,
         data_pagamento=data, criado_por=current_user.id, desconto=desconto))
@@ -614,8 +679,14 @@ def registrar_evento(parcela, acao, detalhe):
         acao=acao, detalhe=detalhe))
 
 
+def ordem_vencimento(parcela):
+    return parcela.vencimento, parcela.numero
+
+
 def parcelas_seguintes(parcela):
-    return [p for p in parcela.contrato.parcelas if p.numero > parcela.numero and not p.recebimentos]
+    return sorted((p for p in parcela.contrato.parcelas
+                   if not p.recebimentos and ordem_vencimento(p) > ordem_vencimento(parcela)),
+                  key=ordem_vencimento)
 
 
 def agrupar_meses_sem_cobranca(eventos):
@@ -635,9 +706,10 @@ def agrupar_meses_sem_cobranca(eventos):
 def mes_sem_cobranca(parcela_id):
     parcela = db.get_or_404(ParcelaFinanceira, parcela_id)
     contrato = parcela.contrato
-    if contrato.modalidade not in ('comodato_fixo', 'comodato_variavel'):
+    if contrato.modalidade != 'comodato_fixo':
         abort(404)
-    afetadas = [p for p in contrato.parcelas if p.numero >= parcela.numero]
+    afetadas = sorted((p for p in contrato.parcelas if ordem_vencimento(p) >= ordem_vencimento(parcela)),
+                      key=ordem_vencimento)
     versoes = ','.join(f'{p.id}:{p.versao}' for p in afetadas)
     calendario = []
     bloqueio = None
@@ -682,7 +754,8 @@ def mes_sem_cobranca(parcela_id):
             flash(str(erro) if isinstance(erro, ValueError) else 'O calendário mudou. Confira os vencimentos novamente.', 'danger')
             return redirect(url_for('financeiro.mes_sem_cobranca', parcela_id=parcela_id))
 
-    return render_template('financeiro/mes_sem_cobranca.html', parcela=parcela, calendario=calendario,
+    return render_template('financeiro/mes_sem_cobranca.html', **navegacao_parcela(parcela.contrato, parcela),
+                           parcela=parcela, calendario=calendario,
                            bloqueio=bloqueio, versoes=versoes)
 
 
@@ -790,10 +863,58 @@ def revogar_saldo_transferido(origem, valor):
         f'Parcela de saldo {saldo.numero} revogada: {valor:.2f}. Vencimento anterior: {saldo.vencimento:%d/%m/%Y}.')
     for evento in EventoFinanceiro.query.filter_by(parcela_id=saldo.id):
         evento.parcela_id = origem.id
-        evento.detalhe = f'Parcela revogada {saldo.numero} · {evento.detalhe}'
+        if evento.acao != 'acordo_contrato':
+            evento.detalhe = f'Parcela revogada {saldo.numero} · {evento.detalhe}'
     origem.contrato.parcelas.remove(saldo)
     origem.contrato.quantidade_parcelas = len(origem.contrato.parcelas)
     db.session.delete(saldo)
+
+
+@bp.post('/parcelas/<int:parcela_id>/cancelar-desconto')
+@acesso('apurar')
+def cancelar_desconto(parcela_id):
+    return cancelar_ajuste(parcela_id, 'desconto')
+
+
+@bp.post('/parcelas/<int:parcela_id>/cancelar-juros')
+@acesso('apurar')
+def cancelar_juros(parcela_id):
+    return cancelar_ajuste(parcela_id, 'juros')
+
+
+def cancelar_ajuste(parcela_id, tipo):
+    parcela = db.get_or_404(ParcelaFinanceira, parcela_id)
+    contrato_id = parcela.contrato_id
+    try:
+        validar_versao(parcela)
+        ajuste = parcela.juros if tipo == 'juros' else parcela.desconto_concedido
+        if parcela.recebimentos or parcela.valor_real is None or not ajuste:
+            raise ValueError('Confira se a parcela está em aberto e possui esse ajuste.')
+        motivo = request.form.get('motivo', '').strip()
+        if not motivo or len(motivo) > 500:
+            raise ValueError('Informe o motivo do cancelamento em até 500 caracteres.')
+        brl = current_app.jinja_env.filters['brl']
+        anterior = parcela.valor_real
+        if tipo == 'juros':
+            if anterior <= ajuste:
+                raise ValueError('O cancelamento deixaria a parcela sem valor positivo. Revise os ajustes.')
+            parcela.valor_real = anterior - ajuste
+            parcela.juros = 0
+            descricao = f'Juros de {brl(ajuste)} cancelados'
+        else:
+            parcela.valor_real = dinheiro(str(anterior + ajuste))
+            parcela.desconto_concedido = 0
+            descricao = f'Desconto de {brl(ajuste)} cancelado'
+        parcela.versao += 1
+        mensagem = (f'{descricao} na parcela {parcela.numero}. '
+                    f'O valor passou de {brl(anterior)} para {brl(parcela.valor_real)}.')
+        registrar_evento(parcela, f'cancelar_{tipo}', f'{mensagem} Motivo: {motivo}')
+        db.session.commit()
+        session[f'ajuste_contrato_{contrato_id}'] = mensagem
+    except (ValueError, IntegrityError, StaleDataError) as erro:
+        db.session.rollback()
+        flash(str(erro) if isinstance(erro, ValueError) else 'O saldo mudou. Confira a parcela.', 'danger')
+    return redirect(url_for('financeiro.lancamentos', contrato_id=contrato_id))
 
 
 @bp.route('/contratos/<int:contrato_id>/ajustar/<tipo>', methods=['GET', 'POST'])
@@ -805,7 +926,6 @@ def ajustar_saldo(contrato_id, tipo):
     parcela = db.get_or_404(ParcelaFinanceira, parcela_id)
     if parcela.contrato_id != contrato_id:
         abort(404)
-    voltar = url_for('financeiro.lancamento', parcela_id=parcela.id)
     ajustavel = not parcela.recebimentos and parcela.valor_real is not None and parcela.valor_real > 0
     desconto = tipo == 'desconto'
     if request.method == 'POST':
@@ -844,24 +964,46 @@ def ajustar_saldo(contrato_id, tipo):
             registrar_evento(parcela, f'ajuste_{tipo}',
                 f'{"Desconto" if desconto else "Juros"} de {valor:.2f}{criterio}. '
                 f'Valor da parcela de {anterior:.2f} para {parcela.valor_real:.2f}. Motivo: {motivo}.')
+            brl = current_app.jinja_env.filters['brl']
+            acao = 'Desconto aplicado' if desconto else 'Juros acrescentados'
+            confirmacao = (f'{acao} na parcela {parcela.numero} ({brl(valor)}). '
+                           f'O valor passou de {brl(anterior)} para {brl(parcela.valor_real)}.')
             db.session.commit()
-            flash('Desconto aplicado.' if desconto else 'Juros acrescentados.', 'success')
-            return redirect(voltar)
+            session[f'ajuste_contrato_{contrato_id}'] = confirmacao
+            return redirect(url_for('financeiro.lancamentos', contrato_id=contrato_id))
         except (ValueError, IntegrityError, StaleDataError) as erro:
             db.session.rollback()
             flash(str(erro) if isinstance(erro, ValueError) else 'O saldo mudou. Confira o contrato e tente novamente.', 'danger')
             return redirect(url_for('financeiro.ajustar_saldo', contrato_id=contrato_id,
                                     tipo=tipo, parcela_id=parcela_id))
-    return render_template('financeiro/ajustar_saldo.html', parcela=parcela, ajustavel=ajustavel,
-                           desconto=desconto, voltar=voltar)
+    return render_template('financeiro/ajustar_saldo.html', **navegacao_parcela(parcela.contrato, parcela),
+                           parcela=parcela, ajustavel=ajustavel,
+                           desconto=desconto)
+
+
+def navegacao_parcela(contrato, parcela=None):
+    abertas = sorted((p for p in contrato.parcelas if not p.recebimentos), key=ordem_vencimento)
+    if parcela is None:
+        origem = request.args.get('parcela_id', type=int)
+        parcela = next((p for p in abertas if p.id == origem), abertas[0] if abertas else None)
+    if contrato.modalidade == 'comodato_variavel':
+        abertas = []
+    return dict(p=parcela, parcelas_edicao=abertas,
+                pode_quitar=len(abertas) > 1 and all(p.valor_real is not None for p in abertas),
+                pode_renegociar=any(p.valor_real is not None and p.valor_real > 0 for p in abertas))
 
 
 @bp.route('/contratos/<int:contrato_id>/quitar', methods=['GET', 'POST'])
 @acesso('receber')
 def quitar(contrato_id):
     contrato = db.get_or_404(ContratoFinanceiro, contrato_id)
-    abertas = [p for p in contrato.parcelas if not p.recebimentos]
+    abertas = sorted((p for p in contrato.parcelas if not p.recebimentos), key=ordem_vencimento)
     versoes = ','.join(f'{p.id}:{p.versao}' for p in abertas)
+    antecipar = request.args.get('antecipar') == '1'
+    sem_medicao = []
+    if contrato.modalidade == 'comodato_variavel':
+        sem_medicao = [p for p in abertas if p.valor_real is None]
+        abertas = [p for p in abertas if p.valor_real is not None]
     pendente = any(p.valor_real is None for p in abertas)
     total = resumo(abertas)['aberto']
     if request.method == 'POST':
@@ -872,6 +1014,8 @@ def quitar(contrato_id):
             if data > hoje_local():
                 raise ValueError('A data de pagamento não pode estar no futuro.')
             informado = request.form.get('valor', '').strip()
+            if antecipar and (not informado or request.form.get('quitar_com_desconto') == '1'):
+                raise ValueError('Informe o valor da antecipação sem desconto.')
             valor = dinheiro(informado) if informado else total
             if valor > total:
                 raise ValueError('O valor recebido excede o saldo em aberto do contrato.')
@@ -885,7 +1029,6 @@ def quitar(contrato_id):
             if valor < total and (not motivo or len(motivo) > 500):
                 raise ValueError('Informe o motivo da diferença do pagamento em até 500 caracteres.')
             restante = valor
-            abertas.sort(key=lambda p: (p.vencimento, p.numero))
             if valor < total:
                 registrar_evento(abertas[0], 'diferenca_recebimento',
                     f'Pagamento do contrato de {total - valor:.2f} a menos. '
@@ -914,67 +1057,140 @@ def quitar(contrato_id):
             elif valor == total:
                 mensagem = 'Saldo do contrato quitado.'
             else:
-                mensagem = 'Pagamento registrado. Use Reorganizar parcelas em aberto para ajustar o saldo restante.'
+                mensagem = 'Pagamento registrado. Use Editar parcelas → Ajustar parcelamento para ajustar o saldo restante.'
+            if sem_medicao:
+                mensagem = 'Pagamento registrado no saldo apurado. As parcelas sem medição continuam em aberto.'
             flash(mensagem, 'success')
             return redirect(url_for('financeiro.lancamentos', contrato_id=contrato.id))
         except (ValueError, IntegrityError, StaleDataError) as erro:
             db.session.rollback()
             flash(str(erro) if isinstance(erro, ValueError) else 'O saldo mudou. Confira as parcelas novamente.', 'danger')
-            return redirect(url_for('financeiro.quitar', contrato_id=contrato_id))
-    return render_template('financeiro/quitar.html', contrato=contrato, abertas=abertas,
-        versoes=versoes, pendente=pendente, total=total)
+            return redirect(url_for('financeiro.quitar', contrato_id=contrato_id,
+                                    parcela_id=request.args.get('parcela_id', type=int), antecipar=1 if antecipar else None))
+    return render_template('financeiro/quitar.html', contrato=contrato,
+        **navegacao_parcela(contrato), abertas=abertas,
+        versoes=versoes, pendente=pendente, total=total, sem_medicao=sem_medicao, antecipar=antecipar)
+
+
+def calendario_acordo(parcelas):
+    return [dict(numero=p.numero, valor=f'{p.valor_real:.2f}', data=p.vencimento.strftime('%d/%m/%Y'),
+                 desconto=f'{p.desconto_concedido:.2f}', juros=f'{p.juros:.2f}')
+            for p in sorted(parcelas, key=ordem_vencimento)]
+
+
+@bp.get('/contratos/<int:contrato_id>/renegociacoes')
+@acesso('consultar')
+def historico_renegociacoes(contrato_id):
+    contrato = db.get_or_404(ContratoFinanceiro, contrato_id)
+    eventos = EventoFinanceiro.query.join(ParcelaFinanceira).options(joinedload(EventoFinanceiro.autor)).filter(
+        ParcelaFinanceira.contrato_id == contrato_id,
+        EventoFinanceiro.acao.in_(('acordo_contrato', 'renegociacao'))
+    ).order_by(EventoFinanceiro.id.desc()).all()
+    acordos = [(e, json.loads(e.detalhe)) for e in eventos if e.acao == 'acordo_contrato']
+    antigos = [e for e in eventos if e.acao == 'renegociacao']
+    return render_template('financeiro/renegociacoes.html', contrato=contrato, acordos=acordos,
+                           antigos=antigos, decimal=Decimal)
 
 
 @bp.route('/contratos/<int:contrato_id>/renegociar', methods=['GET', 'POST'])
 @acesso('apurar')
 def renegociar(contrato_id):
     contrato = db.get_or_404(ContratoFinanceiro, contrato_id)
-    abertas = [p for p in contrato.parcelas if not p.recebimentos]
-    versoes = ','.join(f'{p.id}:{p.versao}' for p in abertas)
-    pendente = any(p.valor_real is None for p in abertas)
+    todas = sorted((p for p in contrato.parcelas if not p.recebimentos), key=ordem_vencimento)
+    versoes = ','.join(f'{p.id}:{p.versao}' for p in todas)
+    ids = request.form.getlist('selecionadas')
+    marcadas = set(ids)
+    abertas = [p for p in todas if str(p.id) in marcadas and p.valor_real is not None and p.valor_real > 0]
+    def selecionar(erro=None):
+        return render_template('financeiro/selecionar_parcelas.html', contrato=contrato,
+        **navegacao_parcela(contrato),
+                               todas=todas, versoes=versoes, erro=erro), 400 if erro else 200
+
+    if request.method == 'GET':
+        return selecionar()
+    if versoes != request.form.get('versoes'):
+        return selecionar('O calendário mudou. Confira os valores e selecione novamente.')
+    if request.form.get('etapa') == 'datas' and contrato.modalidade == 'comodato_variavel':
+        motivo = request.form.get('motivo', '').strip()
+        if not motivo or len(motivo) > 500:
+            return selecionar('Informe o motivo da mudança em até 500 caracteres.')
+        try:
+            mudancas = []
+            for p in todas:
+                campo = f'data_{p.id}'
+                if p.valor_real is None and campo in request.form:
+                    nova = data_valida(request.form[campo])
+                    if nova != p.vencimento:
+                        mudancas.append((p, nova))
+            if not mudancas:
+                return selecionar('Altere pelo menos um vencimento.')
+            for p, nova in mudancas:
+                registrar_evento(p, 'renegociacao',
+                    f'Parcela {p.numero} sem medição. Vencimento de {p.vencimento:%d/%m/%Y} para {nova:%d/%m/%Y}. Motivo: {motivo}')
+                p.vencimento = nova
+                p.versao += 1
+            db.session.commit()
+            flash('Vencimentos atualizados.', 'success')
+            return redirect(url_for('financeiro.lancamentos', contrato_id=contrato.id))
+        except ValueError as erro:
+            return selecionar(str(erro))
+        except (IntegrityError, StaleDataError):
+            db.session.rollback()
+            return redirect(url_for('financeiro.renegociar', contrato_id=contrato_id,
+                                    parcela_id=request.args.get('parcela_id', type=int)))
+    if not abertas or len(abertas) != len(ids):
+        return selecionar('Selecione parcelas em aberto com valor positivo já definido.')
     total = resumo(abertas)['aberto']
-    linhas = [(p.valor_real, p.vencimento.isoformat()) for p in abertas]
-    erro_formulario = False
-    if request.method == 'POST':
+    exclusoes = request.form.getlist('removidas')
+    excluir = set(exclusoes)
+    if len(excluir) != len(exclusoes) or not excluir.issubset(marcadas) or excluir == marcadas:
+        return selecionar('Escolha parcelas em aberto e mantenha ao menos uma para receber o saldo.')
+    mantidas = [p for p in abertas if str(p.id) not in excluir]
+    removidas = [p for p in abertas if str(p.id) in excluir]
+    motivo = request.form.get('motivo', '').strip()
+    if request.form.get('etapa') != 'selecionar':
         valores = request.form.getlist('valor')
         datas = request.form.getlist('vencimento')
         try:
-            if not abertas or pendente or versoes != request.form.get('versoes'):
-                raise ValueError('O saldo mudou ou há parcelas a apurar. Confira os lançamentos antes de renegociar.')
-            if len(valores) != len(datas) or not 1 <= len(valores) <= max(len(abertas), 600):
+            if len(valores) != len(datas) or not len(mantidas) <= len(valores) <= max(len(abertas), 600):
                 raise ValueError('Informe valores e vencimentos para pelo menos uma parcela.')
-            linhas = list(zip(valores, datas))
+            if not motivo or len(motivo) > 500:
+                raise ValueError('Informe o motivo da renegociação em até 500 caracteres.')
             valores = [dinheiro(valor) for valor in valores]
             datas = [data_valida(data) for data in datas]
             if sum(valores) != total or any(valor <= 0 for valor in valores):
-                raise ValueError('Use valores positivos cuja soma seja igual ao saldo em aberto.')
+                raise ValueError('Use valores positivos cuja soma seja igual ao saldo selecionado.')
             if datas != sorted(datas):
                 raise ValueError('Informe os vencimentos em ordem.')
-            for p, valor, data in zip(abertas, valores, datas):
-                registrar_evento(p, 'renegociacao',
+            if not removidas and list(zip(valores, datas)) == [(p.valor_real, p.vencimento) for p in abertas]:
+                raise ValueError('Altere o calendário ou os valores antes de salvar.')
+            acordo = dict(motivo=motivo, antes=calendario_acordo(abertas), saldo=f'{total:.2f}',
+                          quantidade_antes=len(contrato.parcelas))
+            for p, valor, data in zip(mantidas, valores, datas):
+                registrar_evento(p, 'parcela_renegociada',
                     f'Valor de {p.valor_real:.2f} para {valor:.2f}. Vencimento de {p.vencimento:%d/%m/%Y} para {data:%d/%m/%Y}.')
                 p.valor_real = valor
                 p.vencimento = data
                 p.versao += 1
-            removidas = abertas[len(valores):]
             if removidas:
-                destino = abertas[len(valores) - 1]
+                destino = mantidas[-1]
                 for anterior in removidas:
-                    registrar_evento(destino, 'renegociacao',
+                    registrar_evento(destino, 'parcela_renegociada',
                         f'Parcela {anterior.numero} incorporada ao novo calendário. Valor anterior: {anterior.valor_real:.2f}. '
                         f'Vencimento anterior: {anterior.vencimento:%d/%m/%Y}. '
                         f'NF {anterior.nota_kit or "—"}. Observação: {anterior.observacao or "—"}.')
                     eventos = EventoFinanceiro.query.filter_by(parcela_id=anterior.id).all()
                     for evento in eventos:
                         evento.parcela_id = destino.id
-                        evento.detalhe = f'Parcela original {anterior.numero} · {evento.detalhe}'
+                        if evento.acao != 'acordo_contrato':
+                            evento.detalhe = f'Parcela original {anterior.numero} · {evento.detalhe}'
                     destino.previsao += anterior.previsao
                     destino.desconto_concedido += anterior.desconto_concedido
                     destino.juros += anterior.juros
                     db.session.delete(anterior)
             numero = max(p.numero for p in contrato.parcelas)
             novas = []
-            for valor, data in zip(valores[len(abertas):], datas[len(abertas):]):
+            for valor, data in zip(valores[len(mantidas):], datas[len(mantidas):]):
                 numero += 1
                 nova = ParcelaFinanceira(numero=numero, vencimento=data, previsao=Decimal('0.00'), valor_real=valor)
                 contrato.parcelas.append(nova)
@@ -982,22 +1198,55 @@ def renegociar(contrato_id):
             contrato.quantidade_parcelas = len(contrato.parcelas) - len(removidas)
             db.session.flush()
             for p in novas:
-                registrar_evento(p, 'renegociacao', f'Parcela incluída na renegociação. Valor {p.valor_real:.2f}. Vencimento {p.vencimento:%d/%m/%Y}.')
+                registrar_evento(p, 'parcela_renegociada', f'Parcela incluída na renegociação. Valor {p.valor_real:.2f}. Vencimento {p.vencimento:%d/%m/%Y}.')
+            acordo.update(depois=calendario_acordo(mantidas + novas),
+                          quantidade_depois=contrato.quantidade_parcelas)
+            registrar_evento(mantidas[0], 'acordo_contrato', json.dumps(acordo, ensure_ascii=False))
             db.session.commit()
             flash('Renegociação registrada.', 'success')
             return redirect(url_for('financeiro.lancamentos', contrato_id=contrato_id))
         except ValueError as erro:
-            flash(str(erro), 'danger')
-            erro_formulario = True
+            return selecionar(str(erro))
         except (IntegrityError, StaleDataError):
             db.session.rollback()
             flash('O calendário mudou. Confira as parcelas antes de tentar novamente.', 'danger')
-            return redirect(url_for('financeiro.renegociar', contrato_id=contrato_id))
-    return render_template('financeiro/renegociar.html', contrato=contrato, abertas=abertas,
-        versoes=versoes, pendente=pendente, total=total, linhas=linhas), 400 if erro_formulario else 200
+            return redirect(url_for('financeiro.renegociar', contrato_id=contrato_id,
+                                    parcela_id=request.args.get('parcela_id', type=int)))
+    return selecionar()
 
 
-def agrupar_clientes_relatorio(parcelas, sintetico):
+TOTAIS_GERAIS = (
+    ('contratado', 'Valor total de contratos'),
+    ('recebido', 'Valor total recebido'),
+    ('aberto', 'Valor total a receber'),
+    ('atrasado', 'Valor total em atraso'),
+)
+
+
+def valor_contrato_relatorio(contrato):
+    if contrato.modalidade == 'comodato_variavel':
+        estimativa = projecao_variavel(contrato)
+        if estimativa:
+            return estimativa['total']
+        return sum((p.valor_real for p in contrato.parcelas if p.valor_real is not None), Decimal('0.00'))
+    return resumo_contrato(contrato)['total']
+
+
+def totais_relatorio(parcelas, pagamentos=()):
+    totais = resumo(parcelas)
+    totais['recebido'] = sum((r.valor for p in pagamentos for r in p.recebimentos), Decimal('0.00'))
+    contratos = {p.contrato_id: p.contrato for grupo in (parcelas, pagamentos) for p in grupo}
+    totais['inclui_estimativa'] = any(
+        c.modalidade == 'comodato_variavel' and any(p.valor_real is None for p in c.parcelas)
+        for c in contratos.values()
+    )
+    valores = [valor_contrato_relatorio(c) for c in contratos.values()]
+    definidos = [valor for valor in valores if valor is not None]
+    totais['contratado'] = sum(definidos, Decimal('0.00')) if definidos else None
+    return totais
+
+
+def agrupar_clientes_relatorio(parcelas):
     grupos = {}
     for parcela in parcelas:
         contrato = parcela.contrato
@@ -1010,48 +1259,174 @@ def agrupar_clientes_relatorio(parcelas, sintetico):
             nome=contrato.nome_cliente,
             documento=contrato.cadastro_cliente.documento if contrato.cadastro_cliente else None,
             selecao={campo: valor}, quantidade=len(lancamentos),
-            totais=resumo(lancamentos) if sintetico else None,
         ))
     return sorted(clientes, key=lambda item: (
         normalizar_busca(item['nome']), item['documento'] or '', str(item['selecao'])
     ))
 
 
-def parcelas_por_modelo(parcelas):
-    grupos = {}
-    for parcela in parcelas:
-        modalidade = parcela.contrato.modalidade
-        modelo = MODELOS_LEGADOS.get(modalidade, modalidade)
-        grupos.setdefault(modelo, []).append(parcela)
-    return grupos
+def parcelas_relatorio(args):
+    return [p for p in filtros(args, carregar_relacoes=True) if p.valor_real is not None]
 
 
-def resumo_modelos_do_cliente(parcelas, selecionado):
-    if not selecionado:
-        return []
-    grupos = parcelas_por_modelo(parcelas)
-    if len(grupos) < 2:
-        return []
-    return [(nome, resumo(grupos[modelo])) for modelo, nome in nomes_modelos().items() if modelo in grupos]
+COLUNAS_VARIAVEL = ['Cliente', 'Contrato', 'Parcelas sem medição', 'Estimativa mensal',
+                    'Saldo futuro estimado', 'Saldo apurado em aberto', 'A receber estimado até o fim',
+                    'Valor estimado do contrato', 'Previsto acumulado', 'Realizado acumulado',
+                    'Recebido', 'Em atraso', 'Saldo futuro original', 'Variação (%)']
 
 
-def resumo_geral(parcelas, args):
-    recebidas = filtros(dict(args, tipo='recebimentos'), carregar_relacoes=True) if (
+INDICADORES_COMODATO = (
+    ('previsto', 'Previsto para os meses medidos'), ('realizado', 'Apurado pela geração'),
+    ('recebido', 'Recebido'), ('atraso', 'Em atraso'),
+    ('desempenho', 'Realizado sobre o previsto'), ('reducao', 'Índice de redução (+) ou aumento (−)'),
+    ('indice', 'Índice de variação'), ('original', 'Saldo futuro original'),
+    ('futuro', 'Saldo futuro ajustado'), ('saldo', 'A receber (em aberto + projeção)'),
+    ('inicial', 'Previsão inicial'), ('total', 'Projeção atualizada'), ('diferenca', 'Variação da receita prevista (R$)'),
+    ('pendente', 'Apurado em aberto'), ('ajustes', 'Ajustes financeiros'),
+)
+
+
+TOTAIS_VARIAVEL = (
+    ('contratado', 'Valor estimado'), ('recebido', 'Recebido'),
+    ('aberto', 'A receber'), ('atrasado', 'Em atraso'),
+)
+
+
+class ParcelaNaCompetencia:
+    """Leitura sem alterar os registros da sessão. Vencimento aproxima a competência da medição."""
+    def __init__(self, parcela, corte):
+        self.origem = parcela
+        self.recebimentos = [r for r in parcela.recebimentos if r.data_pagamento <= corte]
+        if parcela.vencimento > corte and not self.recebimentos:
+            self.valor_real = self.geracao_kwh = None
+            self.juros = self.desconto_concedido = Decimal('0')
+        self.desconto = (self.desconto_concedido or 0) + sum(r.desconto or 0 for r in self.recebimentos)
+
+    def __getattr__(self, campo):
+        return getattr(self.origem, campo)
+
+
+def relatorio_variavel(args):
+    fim = data_valida(args['fim']) if args.get('competencia') else None
+    corte = min(fim, hoje_local()) if fim else None
+    modelo = nomes_modalidades()['comodato_variavel']
+    escopo = dict(args, tipo='cobrancas')
+    if corte:
+        escopo.update(inicio='', fim='', situacao='')
+    registros = filtros(escopo, carregar_relacoes=True)
+    baixas = [] if corte else parcelas_relatorio(dict(args, tipo='recebimentos'))
+    contratos = {p.contrato_id: p.contrato for p in registros + baixas}
+    por_modelo = bool(args.get('cliente_id') or args.get('cliente_legado'))
+    itens, detalhes, grupos, estimativas = [], [], {}, []
+    tipo = args.get('tipo', 'cobrancas')
+    inicio = data_valida(args['inicio']) if corte else None
+    status = args.get('situacao')
+    if not corte:
+        detalhes = baixas if tipo == 'recebimentos' else [
+            p for p in registros if p.valor_real is not None and (tipo != 'a_receber' or not p.recebimentos)]
+    for c in contratos.values():
+        ps = c.parcelas
+        if corte:
+            ps = [ParcelaNaCompetencia(p, corte) for p in ps]
+            if not any(p.vencimento <= fim or p.recebimentos for p in ps):
+                continue
+            def corresponde(p):
+                st = situacao(p, corte)
+                return not status or status in (st, SITUACOES_RELATORIO.get(st))
+            if status and not any(corresponde(p) and inicio <= p.vencimento <= corte for p in ps):
+                continue
+            for p in ps:
+                if p.valor_real is None or not corresponde(p):
+                    continue
+                if tipo == 'recebimentos':
+                    if any(inicio <= r.data_pagamento for r in p.recebimentos):
+                        detalhes.append(p)
+                elif inicio <= p.vencimento <= corte and (tipo != 'a_receber' or not p.recebimentos):
+                    detalhes.append(p)
+        e = projecao_variavel(c, corte, ps)
+        if e is None:
+            continue
+        e.update(parcelas=ps, corte=corte)
+        itens.append((c, e))
+        chave = 'modelo' if por_modelo else (c.cliente_id or c.cliente)
+        nome = modelo if por_modelo else c.nome_cliente
+        grupos.setdefault(chave, (nome, []))[1].append(e)
+        estimativas.append([c.nome_cliente, c.codigo, e['restantes'], e['mensal'], e['futuro'],
+                            e['pendente'], e['saldo'], e['total'], e['previsto'], e['realizado'],
+                            e['recebido'], e['atraso'], e['original'], e['indice']])
+
+    def somar(dados):
+        def soma(k):
+            return sum((e[k] for e in dados), Decimal('0.00'))
+        return dict(contratado=soma('total'), recebido=soma('recebido'), aberto=soma('saldo'),
+                    atrasado=soma('atraso'), pendente=soma('pendente'), futuro=soma('futuro'),
+                    inicial=soma('inicial'), diferenca=soma('diferenca'), ajustes=soma('ajustes'))
+    totais = somar([e for _, e in itens])
+    totais.update(desempenhos=itens, estimativas=estimativas, corte=corte,
+                  por_contrato={c.id: e['total'] for c, e in itens})
+    linhas = [(nome, somar(dados)) for nome, dados in sorted(grupos.values(), key=lambda g: g[0])]
+    return detalhes, linhas, totais, por_modelo
+
+
+def dados_relatorio(args, *, incluir_analise_excel=False):
+    if args.get('quadro') == 'comodato_variavel':
+        return relatorio_variavel(args)
+    # A consulta detalhada pode mostrar apenas pagamentos. Os indicadores
+    # continuam usando vencimento para vendas e saldo, e data de baixa para o recebido.
+    selecionadas = filtros(dict(args, tipo='cobrancas'), carregar_relacoes=True)
+    vencimentos = [p for p in selecionadas if p.valor_real is not None]
+    baixas = parcelas_relatorio(dict(args, tipo='recebimentos')) if (
         args.get('inicio') or args.get('fim')
-    ) else parcelas
-    grupos = parcelas_por_modelo(parcelas)
-    recebido_por_modelo = {}
-    for parcela in recebidas:
-        modalidade = parcela.contrato.modalidade
-        modelo = MODELOS_LEGADOS.get(modalidade, modalidade)
-        valor = sum((r.valor for r in parcela.recebimentos), Decimal('0.00'))
-        if parcela.recebimentos:
-            recebido_por_modelo[modelo] = recebido_por_modelo.get(modelo, Decimal('0.00')) + valor
-    linhas = [
-        (nome, dict(resumo(grupos.get(modelo, ())), recebido=recebido_por_modelo.get(modelo, Decimal('0.00'))))
-        for modelo, nome in nomes_modelos().items() if modelo in grupos or modelo in recebido_por_modelo
-    ]
-    return linhas, dict(resumo(parcelas), recebido=sum(recebido_por_modelo.values(), Decimal('0.00')))
+    ) else [p for p in vencimentos if p.recebimentos]
+    detalhes = vencimentos
+    if args.get('tipo') == 'recebimentos':
+        detalhes = baixas
+    elif args.get('tipo') == 'a_receber':
+        detalhes = [p for p in vencimentos if not p.recebimentos]
+    por_modelo = args.get('quadro') == 'completo' or bool(args.get('cliente_id') or args.get('cliente_legado'))
+    modelos = nomes_modelos()
+    grupos = {}
+    for lista, campo in ((selecionadas, 'vendas'), (baixas, 'pagamentos')):
+        for p in lista:
+            c = p.contrato
+            if por_modelo:
+                chave = MODELOS_LEGADOS.get(c.modalidade, c.modalidade)
+                nome = modelos.get(chave, chave)
+            else:
+                chave = (c.cliente_id, None if c.cliente_id else c.cliente)
+                nome = c.nome_cliente
+            grupo = grupos.setdefault(chave, dict(nome=nome, vendas=[], pagamentos=[]))
+            grupo[campo].append(p)
+
+    linhas = [(g['nome'], totais_relatorio(g['vendas'], g['pagamentos']))
+              for g in sorted(grupos.values(), key=lambda g: normalizar_busca(g['nome']))]
+    totais = totais_relatorio(selecionadas, baixas)
+    contratos = {p.contrato_id: p.contrato for grupo in (selecionadas, baixas) for p in grupo}
+    if args.get('quadro') != 'comodatos':
+        totais.update(desempenhos=[], estimativas=[])
+        return detalhes, linhas, totais, por_modelo
+    com_vencimento = {p.contrato_id for p in selecionadas}
+    clientes = {(c.cliente_id, None if c.cliente_id else c.cliente) for c in contratos.values()}
+    consulta_individual = len(clientes) == 1 and any(
+        str(args.get(campo) or '').strip()
+        for campo in ('cliente_id', 'cliente_legado', 'contrato_id', 'contrato', 'busca')
+    )
+    totais['desempenhos'] = []
+    estimativas = []
+    for contrato in contratos.values():
+        e = projecao_variavel(contrato)
+        if e:
+            if consulta_individual or incluir_analise_excel:
+                e['reducao'] = -e['indice'] if e['indice'] is not None else None
+                totais['desempenhos'].append((contrato, e))
+            if contrato.id not in com_vencimento:
+                continue
+            estimativas.append([contrato.nome_cliente, contrato.codigo, e['restantes'], e['mensal'],
+                                e['futuro'], e['pendente'], e['saldo'], e['total'],
+                                e['previsto'], e['realizado'], e['recebido'], e['atraso'],
+                                e['original'], e['indice']])
+    totais['estimativas'] = estimativas
+    return detalhes, linhas, totais, por_modelo
 
 
 def clientes_do_relatorio_geral(busca=''):
@@ -1074,15 +1449,18 @@ def visao_do_relatorio(args):
 @bp.get('/relatorios')
 @acesso('relatorios')
 def relatorios():
-    campos = ('quadro', 'cliente_id', 'cliente_legado', 'contrato', 'contrato_id', 'modalidade',
+    campos = ('quadro', 'competencia', 'cliente_id', 'cliente_legado', 'contrato', 'contrato_id', 'modalidade',
               'fornecedor', 'busca', 'responsavel_id', 'inicio', 'fim', 'tipo', 'situacao', 'visao', 'escopo', 'pagina')
     relatorio_geral = request.args.get('quadro') == 'completo'
     args = {campo: request.args[campo] for campo in (FILTROS_RELATORIO_GERAL if relatorio_geral else campos)
             if campo in request.args}
+    args = periodo_relatorio(args)
     modelo_fixo = args.get('quadro') in ('venda_sistema', 'venda_avulsa', 'manutencao', 'comodato_fixo', 'comodato_variavel')
     if modelo_fixo:
         args.pop('modalidade', None)
     visao = visao_do_relatorio(args)
+    if request.endpoint == 'financeiro.painel_relatorios' and not visao:
+        visao = args['visao'] = 'resumo'
     sintetico = visao == 'resumo'
     busca_cliente = request.args.get('busca', '').strip()
     if (busca_cliente and not relatorio_geral and not (args.get('cliente_id') or args.get('cliente_legado'))
@@ -1104,54 +1482,48 @@ def relatorios():
         or args.get('tipo') == 'recebimentos'
     )
     if relatorio_geral:
-        lista_clientes = request.args.get('imprimir') != '1' and (
-            sintetico or bool(busca_cliente) or not (args.get('inicio') or args.get('fim'))
-        )
+        lista_clientes = False
+    projecao = {}
     totais_gerais = None
     linhas_resumo = []
+    por_modelo = relatorio_geral
     try:
-        parcelas = filtros(args, carregar_relacoes=True)
-        if relatorio_geral and sintetico:
-            linhas_resumo, totais_gerais = resumo_geral(parcelas, args)
-        escopo = {campo: valor for campo, valor in args.items() if campo in
-                  ('contrato', 'contrato_id', 'cliente_id', 'cliente_legado', 'modalidade',
-                   'fornecedor', 'busca', 'responsavel_id', 'quadro')}
-        parcelas_painel = filtros(escopo, carregar_relacoes=True) if not relatorio_geral and any(
-            campo in args for campo in ('inicio', 'fim', 'tipo', 'situacao')
-        ) else parcelas
+        parcelas, linhas_resumo, totais_gerais, por_modelo = dados_relatorio(args)
+        projecao = {} if totais_gerais.get('corte') else projecao_vencimentos(args)
     except ValueError as erro:
         flash(str(erro), 'danger')
         parcelas = []
-        parcelas_painel = []
     modo_relatorio = visao in ('resumo', 'detalhado')
     clientes_resumo = []
-    if lista_clientes and relatorio_geral and not sintetico and busca_cliente:
+    if relatorio_geral and not sintetico and busca_cliente and not parcelas and request.args.get('imprimir') != '1':
+        lista_clientes = True
         args_lista['busca'] = busca_cliente
         clientes_resumo = clientes_do_relatorio_geral(busca_cliente)
-    elif not relatorio_geral and ((lista_clientes and busca_cliente) or sintetico):
-        clientes_resumo = agrupar_clientes_relatorio(parcelas, sintetico)
-        if sintetico:
-            linhas_resumo = [(cliente['nome'], cliente['totais']) for cliente in clientes_resumo]
+    elif lista_clientes and busca_cliente:
+        clientes_resumo = agrupar_clientes_relatorio(parcelas)
     por_pagina = 20
     paginas = max(1, (len(clientes_resumo) + por_pagina - 1) // por_pagina)
     pagina = min(pagina, paginas)
     inicio = (pagina - 1) * por_pagina
-    titulo_quadro = QUADROS_FINANCEIROS.get(args.get('quadro')) if modo_relatorio or relatorio_geral else None
+    titulo_quadro = (QUADROS_FINANCEIROS.get(args.get('quadro')) or
+                     QUADROS_ANTIGOS.get(args.get('quadro'), (None,))[0]) if modo_relatorio or relatorio_geral else None
     mostrar_opcoes = not relatorio_geral and (not args.get('quadro') or modo_relatorio)
     cliente_relatorio = db.session.get(ClienteFinanceiro, int(args['cliente_id'])) if (
         args.get('cliente_id', '').isdigit()
     ) else None
-    modelos_cliente = modelos_do_cliente(cliente_relatorio)
-    resumo_por_modelo = resumo_modelos_do_cliente(parcelas, cliente_selecionado)
+    contratos_relatorio = {p.contrato_id: p.contrato for p in parcelas}
     return render_template('financeiro/relatorios.html', parcelas=parcelas,
-        situacoes_relatorio=SITUACOES_RELATORIO,
-        mostrar_medicao=args.get('quadro', '') in QUADROS_COM_MEDICAO and 'comodato_variavel' in modelos_cliente,
+        situacoes_relatorio={k: v for k, v in SITUACOES_RELATORIO.items() if k != 'Aguardando apuração'},
         modelo_fixo=modelo_fixo,
         mostrar_opcoes=mostrar_opcoes, titulo_quadro=titulo_quadro, relatorio_geral=relatorio_geral,
-        sintetico=sintetico, linhas_resumo=linhas_resumo, resumo_por_modelo=resumo_por_modelo,
+        sintetico=sintetico, linhas_resumo=linhas_resumo, por_modelo=por_modelo,
         tipo_relatorio=args.get('tipo', 'cobrancas'),
-        totais=totais_gerais if totais_gerais is not None else resumo(parcelas),
-        clientes_resumo=clientes_resumo, proximos_meses={} if relatorio_geral else resumo_quatro_meses(parcelas_painel),
+        indicadores_comodato=INDICADORES_COMODATO,
+        periodo=args, contratos_relatorio=contratos_relatorio, valor_contrato_relatorio=valor_contrato_relatorio,
+        colunas_variavel=COLUNAS_VARIAVEL, indicadores=TOTAIS_GERAIS,
+        colunas=TOTAIS_VARIAVEL if args.get('quadro') == 'comodato_variavel' else TOTAIS_GERAIS,
+        totais=totais_gerais if totais_gerais is not None else totais_relatorio(parcelas),
+        clientes_resumo=clientes_resumo, projecao=projecao,
         lista_clientes=lista_clientes, cliente_selecionado=cliente_selecionado, cliente_relatorio=cliente_relatorio,
         args_lista=args_lista, filtros_exportacao={campo: valor for campo, valor in args.items() if campo != 'pagina'},
         pagina_clientes=pagina, paginas=paginas,
@@ -1166,100 +1538,67 @@ def painel_relatorios():
         return redirect(url_for('financeiro.relatorios', **{
             campo: request.args[campo] for campo in FILTROS_RELATORIO_GERAL if campo in request.args and campo != 'quadro'
         }, quadro=quadro))
-    if quadro in QUADROS_FINANCEIROS:
-        titulo_quadro, grupos = QUADROS_FINANCEIROS[quadro], (quadro,)
-    elif quadro in QUADROS_ANTIGOS:
-        titulo_quadro, grupos = QUADROS_ANTIGOS[quadro]
-    else:
+    if quadro not in QUADROS_FINANCEIROS and quadro not in QUADROS_ANTIGOS:
         abort(404)
-    busca = request.args.get('busca', '').strip()
-    inicio = request.args.get('inicio', '').strip()
-    fim = request.args.get('fim', '').strip()
-    periodo = bool(inicio or fim)
-    try:
-        data_inicial = data_valida(inicio) if inicio else None
-        data_final = data_valida(fim) if fim else None
-        if data_inicial and data_final and data_inicial > data_final:
-            raise ValueError('A data inicial deve ser anterior ou igual à data final.')
-        erro_periodo = None
-    except ValueError as erro:
-        erro_periodo = str(erro)
+    return relatorios()
 
+
+def projetar_contrato(contrato):
+    if not permitido('relatorios'):
+        return None
+    meses = projecao_vencimentos({'contrato_id': str(contrato.id), 'quadro': 'completo'})
+    return dict(meses=meses, estimativa=projecao_variavel(contrato))
+
+
+def projecao_vencimentos(args):
     hoje = hoje_local()
-    primeiro_mes = hoje.replace(day=1)
-    limite = vencimento_mensal(primeiro_mes, 3)
-    quadros = {}
-    for chave in grupos if not erro_periodo else ():
-        parcelas = filtros({'busca': busca, 'quadro': chave})
-        if periodo:
-            vencimentos = [
-                p for p in parcelas
-                if (not data_inicial or p.vencimento >= data_inicial)
-                and (not data_final or p.vencimento <= data_final)
-            ]
-            recebimentos = [
-                r for p in parcelas for r in p.recebimentos
-                if (not data_inicial or r.data_pagamento >= data_inicial)
-                and (not data_final or r.data_pagamento <= data_final)
-            ]
-            totais = resumo(vencimentos)
-            totais['recebido'] = sum(r.valor for r in recebimentos)
-            meses = {}
-            for p in vencimentos:
-                mes = meses.setdefault(p.vencimento.replace(day=1), dict(a_vencer=0, a_apurar=0, pago=0))
-                if not p.recebimentos and p.valor_real is None:
-                    mes['a_apurar'] += p.previsao
-                elif not p.recebimentos and p.vencimento >= hoje:
-                    mes['a_vencer'] += p.valor_real
-            for r in recebimentos:
-                mes = meses.setdefault(r.data_pagamento.replace(day=1), dict(a_vencer=0, a_apurar=0, pago=0))
-                mes['pago'] += r.valor
-            quantidade = len(vencimentos) + len(recebimentos)
-            demais_recebimentos = None
-        else:
-            totais = resumo(parcelas)
-            meses = {mes: valores for mes, valores in resumo_quatro_meses(parcelas, hoje=hoje).items() if mes < limite}
-            quantidade = len(parcelas)
-            demais_recebimentos = sum(
-                p.valor_real for p in parcelas
-                if p.vencimento >= limite and p.valor_real is not None and not p.recebimentos
-            )
-        contratos_encontrados = {}
-        if busca:
-            parcelas_do_periodo = parcelas
-            if periodo:
-                ids = {p.id for p in vencimentos} | {r.parcela_id for r in recebimentos}
-                parcelas_do_periodo = [p for p in parcelas if p.id in ids]
-            contratos_encontrados = {p.contrato_id: p.contrato for p in parcelas_do_periodo}
-        quadros[chave] = {
-            'contratos': sorted(contratos_encontrados.values(), key=lambda c: (c.nome_cliente.casefold(), c.codigo)),
-            'quantidade': quantidade,
-            'meses': dict(sorted(meses.items())),
-            'demais_recebimentos': demais_recebimentos,
-            'totais': totais,
-        }
-    return render_template('financeiro/painel_relatorios.html', quadro=quadro,
-                           titulo_quadro=titulo_quadro, quadros=quadros, busca=busca,
-                           inicio=inicio, fim=fim, periodo=periodo, erro_periodo=erro_periodo)
-
-
-def resumo_quatro_meses(parcelas, hoje=None):
-    hoje = hoje or hoje_local()
-    primeiro = hoje.replace(day=1)
-    meses = {vencimento_mensal(primeiro, i): dict(pago=0, atrasado=0, a_vencer=0, a_apurar=0) for i in range(4)}
-    for parcela in parcelas:
-        mes = meses.get(parcela.vencimento.replace(day=1))
-        if mes is not None and not parcela.recebimentos:
-            if parcela.valor_real is None:
-                mes['a_apurar'] += parcela.previsao
-            else:
-                chave = 'atrasado' if parcela.vencimento < hoje else 'a_vencer'
-                mes[chave] += parcela.valor_real
-        for recebimento in parcela.recebimentos:
-            mes_pago = meses.get(recebimento.data_pagamento.replace(day=1))
-            if mes_pago is not None:
-                mes_pago['pago'] += recebimento.valor
+    inicio = hoje.replace(day=1)
+    meses = {vencimento_mensal(inicio, i): dict(parcelas=[], vencimentos=[], pagamentos=[], estimado=None)
+             for i in range(4)}
+    ultimo = max(meses)
+    fim = ultimo.replace(day=calendar.monthrange(ultimo.year, ultimo.month)[1])
+    escopo = {k: v for k, v in args.items() if k not in ('competencia', 'tipo', 'situacao')}
+    escopo.update(inicio=inicio.isoformat(), fim=fim.isoformat())
+    estimativas = {}
+    for p in filtros(escopo, carregar_relacoes=True):
+        grupo = meses[p.vencimento.replace(day=1)]
+        grupo['vencimentos'].append(p)
+        if p.valor_real is None:
+            if p.contrato_id not in estimativas:
+                estimativas[p.contrato_id] = projecao_variavel(p.contrato)
+            e = estimativas[p.contrato_id]
+            if e:
+                valor = p.previsao if e['usar_previsao'] else e['por_numero'].get(p.numero, e['mensal'])
+                grupo['estimado'] = (grupo['estimado'] or 0) + valor
+            continue
+        if not p.recebimentos:
+            grupo['parcelas'].append(p)
+    for p in parcelas_relatorio(dict(escopo, tipo='recebimentos')):
+        for mes in {r.data_pagamento.replace(day=1) for r in p.recebimentos}:
+            meses[mes]['pagamentos'].append(p)
+    for grupo in meses.values():
+        grupo.update(totais_relatorio(grupo.pop('vencimentos'), grupo.pop('pagamentos')))
+        if args.get('quadro') == 'completo':
+            grupo['projetado'] = grupo['aberto'] + (grupo['estimado'] or 0)
     return meses
+
+
+def linhas_projecao(meses):
+    colunas = ['Mês', *(nome for _, nome in TOTAIS_GERAIS), 'Vencimento', 'Cliente', 'Contrato', 'Parcela', 'Valor da parcela']
+    linhas = []
+    projetar = any(g['estimado'] is not None for g in meses.values())
+    geral = any('projetado' in g for g in meses.values())
+    if projetar:
+        colunas.append('Total projetado a receber' if geral else 'Estimativa mensal de comodato variável')
+    for mes, grupo in meses.items():
+        rotulo = mes.strftime('%m/%Y')
+        linhas.append([rotulo, *(grupo[chave] for chave, _ in TOTAIS_GERAIS)])
+        if projetar:
+            linhas[-1].extend([None] * 5 + [grupo.get('projetado', grupo['estimado'])])
+        for p in grupo['parcelas']:
+            linhas.append([rotulo, *([None] * len(TOTAIS_GERAIS)), p.vencimento.strftime('%d/%m/%Y'),
+                           p.contrato.nome_cliente, p.contrato.codigo, p.numero, p.valor_real] + ([None] if projetar else []))
+    return colunas, linhas
 
 
 @bp.get('/clientes')
@@ -1407,52 +1746,53 @@ def importar_lancamentos_cliente(cliente_id):
     cliente = db.get_or_404(ClienteFinanceiro, cliente_id)
     prefixo = f'PLANILHA-{cliente.id}-'
     abas = {'vendas': 'venda e manutencao', 'comodatos': 'comodatos'}
-    importados = {
-        'comodatos' if contrato.modalidade.startswith('comodato_') else 'vendas'
-        for contrato in ContratoFinanceiro.query.filter_by(cliente_id=cliente.id)
-        .filter(or_(ContratoFinanceiro.codigo.startswith(prefixo),
-                    ContratoFinanceiro.codigo.startswith('START-COM-'),
-                    ContratoFinanceiro.codigo.startswith('START-VM-')))
-    }
-    tipo = request.form.get('tipo', 'vendas')
-    if tipo not in abas:
-        abort(400)
+    importados = set()
+    for contrato in ContratoFinanceiro.query.filter_by(cliente_id=cliente.id):
+        if contrato.codigo.startswith((prefixo + 'COMODATOS-', 'START-COM-')):
+            importados.add('comodatos')
+        elif contrato.codigo.startswith((prefixo + 'VENDAS-', 'START-VM-')):
+            importados.add('vendas')
+        elif contrato.codigo.startswith(prefixo):
+            importados.add('comodatos' if contrato.modalidade.startswith('comodato_') else 'vendas')
 
     template = 'financeiro/importar_lancamentos_cliente.html'
     if request.method == 'GET':
-        return render_template(template, cliente=cliente, tipo=tipo, importados=importados)
+        return render_template(template, cliente=cliente, importados=importados)
 
-    assinatura = URLSafeTimedSerializer(current_app.secret_key, salt='financeiro-importar-lancamentos-v6')
-    if tipo in importados:
-        flash('Esse tipo de lançamento já foi importado para este cliente.', 'info')
-        return render_template(template, cliente=cliente, tipo=tipo, importados=importados), 409
+    assinatura = URLSafeTimedSerializer(current_app.secret_key, salt='financeiro-importar-lancamentos-v7')
+    if len(importados) == len(abas):
+        flash('As duas abas já foram importadas para este cliente.', 'info')
+        return render_template(template, cliente=cliente, importados=importados), 409
     token = request.form.get('previa')
     if token:
         try:
             dados = assinatura.loads(token, max_age=1800)
-            if (dados['usuario'], dados['cliente'], dados['nome'], dados.get('tipo')) != (current_user.id, cliente.id, cliente.nome, tipo):
+            if (dados['usuario'], dados['cliente'], dados['nome']) != (current_user.id, cliente.id, cliente.nome):
                 raise BadSignature('A prévia pertence a outro cadastro.')
         except BadSignature:
             flash('A prévia expirou ou o cadastro mudou. Selecione a planilha novamente.', 'danger')
             return redirect(url_for('financeiro.importar_lancamentos_cliente', cliente_id=cliente.id))
         grupos = dados['grupos']
+        if any(g['origem'] in importados for g in grupos):
+            flash('Houve outra importação. Confira a planilha novamente.', 'warning')
+            return render_template(template, cliente=cliente, importados=importados), 409
         for numero, grupo in enumerate(grupos, 1):
             if grupo['dados']['modalidade'].startswith('comodato_') and grupo['dados']['base'] is None:
                 try:
                     grupo['dados']['base'] = str(dinheiro(request.form.get(f'base_{numero}')))
                 except ValueError:
                     flash(f'Informe a base mensal confirmada para o contrato {numero}.', 'danger')
-                    return render_template(template, cliente=cliente, tipo=tipo, importados=importados, grupos=grupos,
+                    return render_template(template, cliente=cliente, importados=importados, grupos=grupos,
                                            pendencias=(), previa=token), 400
             fornecedor = request.form.get(f'fornecedor_{numero}', grupo['dados']['fornecedor']).strip()
             if len(fornecedor) > 160:
                 flash(f'Informe um fornecedor com até 160 caracteres no contrato {numero}.', 'danger')
-                return render_template(template, cliente=cliente, tipo=tipo, importados=importados, grupos=grupos,
+                return render_template(template, cliente=cliente, importados=importados, grupos=grupos,
                                        pendencias=(), previa=token), 400
             forma = request.form.get(f'forma_pagamento_{numero}', grupo['dados']['forma_pagamento']).strip()
             if len(forma) > 80:
                 flash(f'Informe uma forma de pagamento com até 80 caracteres no contrato {numero}.', 'danger')
-                return render_template(template, cliente=cliente, tipo=tipo, importados=importados, grupos=grupos,
+                return render_template(template, cliente=cliente, importados=importados, grupos=grupos,
                                        pendencias=(), previa=token), 400
             grupo['dados']['fornecedor'] = fornecedor
             grupo['dados']['forma_pagamento'] = forma
@@ -1465,16 +1805,19 @@ def importar_lancamentos_cliente(cliente_id):
                     linha['recebido'] = str(dinheiro(request.form.get(campo)))
                 except ValueError:
                     flash(f"Informe o valor recebido na linha {linha['linha']} antes de importar.", 'danger')
-                    return render_template(template, cliente=cliente, tipo=tipo, importados=importados, grupos=grupos,
+                    return render_template(template, cliente=cliente, importados=importados, grupos=grupos,
                                            pendencias=(), previa=token), 400
         try:
-            for numero, grupo in enumerate(grupos, 1):
-                importar_grupo_cliente(cliente, f'{prefixo}{tipo.upper()}-{numero}', grupo)
+            contadores = dict.fromkeys(abas, 0)
+            for grupo in grupos:
+                origem = grupo['origem']
+                contadores[origem] += 1
+                importar_grupo_cliente(cliente, f'{prefixo}{origem.upper()}-{contadores[origem]}', grupo)
             db.session.commit()
         except ValueError as erro:
             db.session.rollback()
             flash(str(erro), 'danger')
-            return render_template(template, cliente=cliente, tipo=tipo, importados=importados, grupos=grupos,
+            return render_template(template, cliente=cliente, importados=importados, grupos=grupos,
                                    pendencias=(), previa=token), 400
         except IntegrityError:
             db.session.rollback()
@@ -1487,15 +1830,18 @@ def importar_lancamentos_cliente(cliente_id):
     try:
         if not planilha or not planilha.filename.lower().endswith('.xlsx'):
             raise ValueError('Selecione um arquivo Excel .xlsx.')
-        grupos, pendencias = ler_lancamentos_cliente(planilha.stream, cliente.nome, abas[tipo])
+        grupos, pendencias = ler_lancamentos_cliente(
+            planilha.stream, cliente.nome, ignorar_abas={abas[t] for t in importados})
+        if importados:
+            flash('A aba já importada foi ignorada. A conferência considera apenas a outra aba.', 'info')
     except ValueError as erro:
         flash(str(erro), 'danger')
-        return render_template(template, cliente=cliente, tipo=tipo, importados=importados), 400
+        return render_template(template, cliente=cliente, importados=importados), 400
 
     token = None
     if grupos and not pendencias:
-        token = assinatura.dumps(dict(usuario=current_user.id, cliente=cliente.id, nome=cliente.nome, tipo=tipo, grupos=grupos))
-    return render_template(template, cliente=cliente, tipo=tipo, importados=importados, grupos=grupos, pendencias=pendencias, previa=token)
+        token = assinatura.dumps(dict(usuario=current_user.id, cliente=cliente.id, nome=cliente.nome, grupos=grupos))
+    return render_template(template, cliente=cliente, importados=importados, grupos=grupos, pendencias=pendencias, previa=token)
 
 
 def importar_grupo_cliente(cliente, codigo, grupo):
@@ -1618,22 +1964,48 @@ def excluir_cliente(cliente_id):
 def cliente(cliente_id):
     item=db.get_or_404(ClienteFinanceiro,cliente_id)
     parcelas=[p for c in item.contratos for p in c.parcelas]
-    return render_template('financeiro/cliente.html',cliente=item,totais=resumo(parcelas))
+    totais = resumo(parcelas)
+    tem_variavel = any(c.modalidade == 'comodato_variavel' for c in item.contratos)
+    if not tem_variavel:
+        totais['apurado'] = sum(resumo_contrato(c)['total'] for c in item.contratos)
+    return render_template('financeiro/cliente.html', cliente=item, totais=totais, tem_variavel=tem_variavel)
 
 
 @bp.get('/lancamentos')
 @acesso('consultar')
 def lancamentos():
+    contrato_ajustado = request.args.get('contrato_id', type=int)
+    if contrato_ajustado is not None:
+        g.confirmacao_ajuste = session.pop(f'ajuste_contrato_{contrato_ajustado}', None)
     cliente_id = request.args.get('cliente_id', type=int)
     cadastro = db.session.get(ClienteFinanceiro, cliente_id) if cliente_id is not None else None
     busca_informada = any(request.args.get(campo, '').strip() for campo in (
+        'modalidade',
         'busca', 'cliente_id', 'cliente_legado', 'contrato_id', 'contrato', 'situacao', 'inicio', 'fim',
     ))
+    modelos_cliente = modelos_do_cliente(cadastro)
+    tem_filtro_cliente = any(request.args.get(campo, '').strip() for campo in (
+        'busca', 'cliente_id', 'cliente_legado', 'contrato_id', 'contrato',
+    ))
     try:
-        parcelas = filtros() if busca_informada else []
+        parcelas = filtros(incluir_pendentes_por_vencimento=True) if busca_informada else []
+        if tem_filtro_cliente:
+            args_modelos = request.args.to_dict()
+            for campo in ('modalidade', 'situacao', 'inicio', 'fim'):
+                args_modelos.pop(campo, None)
+            parcelas_modelos = filtros(args_modelos)
+            modalidades_existentes = {
+                MODELOS_LEGADOS.get(parcela.contrato.modalidade, parcela.contrato.modalidade)
+                for parcela in parcelas_modelos
+            }
+            modelos_cliente = {
+                codigo: nome for codigo, nome in modelos_cliente.items()
+                if codigo in modalidades_existentes
+            }
     except ValueError as erro:
         flash(str(erro),'danger');parcelas=[]
-    quitaveis, renegociaveis = set(), set()
+        if tem_filtro_cliente:
+            modelos_cliente = {}
     por_contrato = {}
     for parcela in parcelas:
         por_contrato.setdefault(parcela.contrato_id, []).append(parcela)
@@ -1643,9 +2015,16 @@ def lancamentos():
             contrato = grupo[0].contrato
             chave = ('cliente_id', contrato.cliente_id) if contrato.cliente_id else ('cliente_legado', contrato.cliente)
             contratos_por_cliente.setdefault(chave, []).append(contrato)
-    clientes_com_varios = {chave: contratos for chave, contratos in contratos_por_cliente.items()
-                           if len(contratos) > 1}
-    contratos_agrupados = {c.id for contratos in clientes_com_varios.values() for c in contratos}
+    contratos_para_selecao = {}
+    quitados = set()
+    for chave, contratos in contratos_por_cliente.items():
+        if not tem_filtro_cliente and len(contratos) == 1:
+            continue
+        for c in contratos:
+            if c.parcelas and all(p.recebimentos for p in c.parcelas):
+                quitados.add(c.id)
+        contratos_para_selecao[chave] = sorted(contratos, key=lambda c: (c.id in quitados, -c.id))
+    contratos_agrupados = {c.id for contratos in contratos_para_selecao.values() for c in contratos}
     contratos_detalhados = [(id_contrato, grupo) for id_contrato, grupo in sorted(por_contrato.items())
                             if id_contrato not in contratos_agrupados]
     hoje = hoje_local()
@@ -1656,33 +2035,52 @@ def lancamentos():
         )
         for id_contrato, grupo in por_contrato.items()
     }
-    for contrato in {p.contrato for p in parcelas}:
-        abertas = [p for p in contrato.parcelas if not p.recebimentos]
-        if abertas and all(p.valor_real is not None for p in abertas):
-            renegociaveis.add(contrato.id)
-            if len(abertas) > 1:
-                quitaveis.add(contrato.id)
+    acordos, legados = {}, set()
+    if por_contrato:
+        contagens = db.session.query(ParcelaFinanceira.contrato_id, EventoFinanceiro.acao,
+            func.count(EventoFinanceiro.id)).join(EventoFinanceiro, EventoFinanceiro.parcela_id == ParcelaFinanceira.id).filter(
+            ParcelaFinanceira.contrato_id.in_(list(por_contrato)),
+            EventoFinanceiro.acao.in_(('acordo_contrato', 'renegociacao'))
+        ).group_by(ParcelaFinanceira.contrato_id, EventoFinanceiro.acao)
+        for cid, acao, quantidade in contagens:
+            if acao == 'acordo_contrato':
+                acordos[cid] = quantidade
+            else:
+                legados.add(cid)
     eventos = EventoFinanceiro.query.filter(
         EventoFinanceiro.acao == 'mes_sem_cobranca',
         EventoFinanceiro.parcela_id.in_([p.id for p in parcelas]),
     ).order_by(EventoFinanceiro.id.desc()).all() if parcelas else []
-    return render_template('financeiro/lancamentos.html', parcelas=parcelas, quitaveis=quitaveis,
-        modelos_cliente=modelos_do_cliente(cadastro), cadastro_filtrado=cadastro,
-        clientes_com_varios=clientes_com_varios, contratos_detalhados=contratos_detalhados,
-        renegociaveis=renegociaveis, previas=previas, busca_informada=busca_informada,
+    return render_template('financeiro/lancamentos.html', valor_contrato_relatorio=valor_contrato_relatorio,
+                           parcelas=parcelas,
+        acordos=acordos, legados=legados,
+        modelos_cliente=modelos_cliente, cadastro_filtrado=cadastro,
+        projecao_contrato=projetar_contrato(parcelas[0].contrato) if parcelas and (
+            request.args.get('contrato_id') or request.args.get('contrato')) else None,
+        contratos_para_selecao=contratos_para_selecao, quitados=quitados, contratos_detalhados=contratos_detalhados,
+        previas=previas, busca_informada=busca_informada,
         meses_sem_cobranca=agrupar_meses_sem_cobranca(eventos))
+
+
+def tarifa_medicao(contrato):
+    return contrato.tarifa_kwh if contrato.tarifa_kwh is not None else Decimal('1.00')
 
 
 @bp.get('/parcelas/<int:parcela_id>/lancamento')
 @acesso('consultar')
 def lancamento(parcela_id):
     item=db.get_or_404(ParcelaFinanceira,parcela_id)
-    eventos=EventoFinanceiro.query.filter_by(parcela_id=item.id).order_by(EventoFinanceiro.id.desc()).all()
+    if (request.args.get('medir') == '1' and permitido('apurar') and not item.recebimentos
+            and item.contrato.modalidade == 'comodato_variavel'):
+        return render_template('financeiro/medicao.html', p=item, tarifa=tarifa_medicao(item.contrato))
+    eventos = EventoFinanceiro.query.filter_by(parcela_id=item.id).filter(
+        EventoFinanceiro.acao != 'acordo_contrato').order_by(EventoFinanceiro.id.desc()).all()
     revogaveis = saldos_revogaveis(item) if item.recebimentos and permitido('receber') else []
     saldos = [dict(chave=f'{p.id}:{p.versao}', numero=p.numero, centavos=int(p.valor_real * 100))
               for p in revogaveis]
-    return render_template('financeiro/lancamento.html',p=item,eventos=eventos,seguintes=parcelas_seguintes(item),
-                           saldos_revogaveis=saldos)
+    return render_template('financeiro/lancamento.html', eventos=eventos, seguintes=parcelas_seguintes(item),
+                           saldos_revogaveis=saldos, **navegacao_parcela(item.contrato, item))
+
 
 @bp.post('/parcelas/<int:parcela_id>/observacao')
 @acesso('apurar')
@@ -1918,7 +2316,7 @@ def exportacoes():
     return redirect(url_for('financeiro.relatorios'))
 
 
-def arquivo_exportacao(cabecalho,linhas,nome, *, titulo_aba=None, aba_adicional=None):
+def arquivo_exportacao(cabecalho,linhas,nome, *, titulo_aba=None, aba_adicional=None, percentuais=(), analise=None):
     formato=request.args.get('formato','csv')
     if formato not in ('csv','xlsx'):
         abort(400,'Formato de exportação inválido.')
@@ -1933,6 +2331,7 @@ def arquivo_exportacao(cabecalho,linhas,nome, *, titulo_aba=None, aba_adicional=
         return "'"+texto if texto.lstrip().startswith(('=','+','-','@')) else texto
     if formato=='xlsx':
         from openpyxl import Workbook
+        from openpyxl.comments import Comment
         from openpyxl.styles import Font, PatternFill
         workbook=Workbook()
         def preencher_aba(sheet, titulo, colunas, registros):
@@ -1942,20 +2341,75 @@ def arquivo_exportacao(cabecalho,linhas,nome, *, titulo_aba=None, aba_adicional=
                 sheet.append([seguro(valor) for valor in registro])
             for cell in sheet[1]:
                 cell.font=Font(bold=True,color='FFFFFF');cell.fill=PatternFill('solid',fgColor='193055')
+                if 'Valor estimado' in colunas and 'Em atraso' in colunas:
+                    notas_variavel = {
+                        'Valor estimado': 'Geração já apurada mais saldo futuro ajustado.',
+                        'Recebido': 'Pagamentos acumulados dos contratos selecionados.',
+                        'A receber': 'Parcelas medidas em aberto mais a previsão futura ajustada.',
+                        'Em atraso': 'Parte vencida já incluída em A receber.',
+                    }
+                    if cell.value in notas_variavel:
+                        cell.comment = Comment(notas_variavel[cell.value], 'LogiStock')
+                if 'Valor total em atraso' in colunas:
+                    notas = {
+                        'Valor total de contratos': 'Cada contrato com total definido é contado uma única vez. No comodato variável, soma os valores apurados e a estimativa das parcelas sem medição.',
+                        'Valor total recebido': 'Pagamentos registrados com data de pagamento no período.',
+                        'Valor total a receber': 'Parcelas não pagas com vencimento no período, inclusive as vencidas.',
+                        'Valor total em atraso': 'Parte do total a receber que já venceu e continua sem pagamento.',
+                    }
+                    if cell.value in notas:
+                        cell.comment = Comment(notas[cell.value], 'LogiStock')
+            if sheet.cell(sheet.max_row, 1).value == 'Total geral' and ('Valor total de contratos' in colunas or 'Valor estimado' in colunas):
+                for cell in sheet[sheet.max_row]:
+                    cell.font = Font(bold=True, color='193055')
+                    cell.fill = PatternFill('solid', fgColor='E7F0FC')
             sheet.freeze_panes='A2';sheet.auto_filter.ref=sheet.dimensions
+            sheet.print_title_rows = '1:1'
+            sheet.page_setup.orientation = 'landscape'
+            sheet.sheet_properties.pageSetUpPr.fitToPage = True
+            sheet.page_setup.fitToWidth = 1
+            sheet.page_setup.fitToHeight = 0
+            sheet.row_dimensions[1].height = 22
             for column in sheet.columns:
-                sheet.column_dimensions[column[0].column_letter].width=min(45,max(15,max(len(str(c.value or '')) for c in column)+2))
+                sheet.column_dimensions[column[0].column_letter].width=min(48,max(16,max(len(str(c.value or '')) for c in column)+5))
             for row in sheet.iter_rows(min_row=2):
                 for cell in row:
                     if isinstance(cell.value,float):
-                        cell.number_format='#,##0.00'
+                        cell.number_format = '0.00%' if colunas[cell.column - 1] in percentuais else '#,##0.00'
 
         preencher_aba(workbook.active, titulo_aba or nome, cabecalho, linhas)
         if aba_adicional:
             sheet = workbook.create_sheet()
             preencher_aba(sheet, *aba_adicional)
-            if sheet.title == 'Analítico' and sheet['A1'].value == 'Contrato':
-                sheet.column_dimensions['A'].hidden = True
+        if analise:
+            resumo, parcelas, percentuais = analise
+            sheet = workbook.create_sheet()
+            preencher_aba(sheet, 'Análise percentual', *resumo)
+            sheet.append([])
+            sheet.append(['Contrato completo · Todas as parcelas'])
+            sheet.cell(sheet.max_row, 1).font = Font(bold=True, color='193055')
+            cabecalho_mensal, registros = parcelas
+            sheet.append(cabecalho_mensal)
+            inicio = sheet.max_row
+            for cell in sheet[inicio]:
+                cell.font = Font(bold=True, color='FFFFFF')
+                cell.fill = PatternFill('solid', fgColor='193055')
+            for registro in registros:
+                sheet.append([seguro(valor) for valor in registro])
+            for row in sheet.iter_rows(min_row=inicio + 1, max_col=len(cabecalho_mensal)):
+                for cell in row:
+                    if isinstance(cell.value, float):
+                        cell.number_format = '0.00%' if cabecalho_mensal[cell.column - 1] in percentuais else '#,##0.00'
+            for cell in sheet[inicio][:len(cabecalho_mensal)]:
+                dim = sheet.column_dimensions[cell.column_letter]
+                dim.width = max(dim.width, len(cell.value) + 5)
+            sheet.column_dimensions['I'].width = max(sheet.column_dimensions['I'].width, 24)
+            from openpyxl.utils import get_column_letter
+            sheet.auto_filter.ref = f'A{inicio}:{get_column_letter(len(cabecalho_mensal))}{sheet.max_row}'
+            sheet.cell(inicio, 9).comment = Comment('Ajuste acumulado até esta medição, calculado sobre a maior das somas prevista e apurada.', 'LogiStock')
+            sheet.cell(inicio, 10).comment = Comment('Previsão das parcelas ainda sem medição naquele ponto do contrato. Não inclui parcelas vencidas já medidas.', 'LogiStock')
+            sheet.freeze_panes = 'C2'
+            sheet.print_title_rows = f'{inicio}:{inicio}'
         output=io.BytesIO();workbook.save(output);output.seek(0)
         return send_file(output,as_attachment=True,download_name=nome+'.xlsx',
             mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
@@ -1992,65 +2446,105 @@ def exportar_cadastros():
     abort(400,'Conjunto de dados inválido.')
 
 
+def dados_analise_comodato(desempenhos):
+    colunas = ['Cliente', 'Contrato', *(nome for _, nome in INDICADORES_COMODATO)]
+    taxas = {'indice', 'reducao', 'desempenho'}
+    percentuais = [nome for chave, nome in INDICADORES_COMODATO if chave in taxas]
+    percentuais.extend(['Percentual contratual', 'Variação mensal', 'Variação acumulada (%)'])
+    resumo, meses = [], []
+    for contrato, dados in desempenhos:
+        codigo = contrato.codigo
+        linha = [contrato.nome_cliente, codigo]
+        for chave, _ in INDICADORES_COMODATO:
+            valor = dados[chave]
+            linha.append(valor / 100 if chave in taxas and valor is not None else valor)
+        resumo.append(linha)
+        parcelas = sorted(dados.get('parcelas', contrato.parcelas), key=lambda item: item.numero)
+        saldo_original = sum((p.previsao for p in parcelas), Decimal('0'))
+        previsto = apurado = Decimal('0')
+        for p in parcelas:
+            medicao = valor_medicao(p)
+            variacao = variacao_medicao(p.previsao, medicao)
+            acumulada = saldo_projetado = None
+            if medicao is not None:
+                previsto += p.previsao
+                apurado += medicao
+                saldo_original -= p.previsao
+                acumulada = variacao_medicao(previsto, apurado)
+                saldo_projetado = ajustar_previsao(saldo_original, previsto, apurado)
+            meses.append([codigo, p.numero, p.vencimento.strftime('%d/%m/%Y'),
+                          percentual_comodato_variavel(p.numero) if contrato.previsao_geracao is not None else None,
+                          p.previsao, p.geracao_kwh, p.valor_real, variacao, acumulada, saldo_projetado,
+                          sum((r.valor for r in p.recebimentos), Decimal('0')) if p.recebimentos else None,
+                          situacao(p, dados.get('corte')), dados['por_numero'].get(p.numero),
+                          valor_medicao(p), p.juros, p.desconto])
+    detalhe = ['Contrato', 'Parcela', 'Vencimento', 'Percentual contratual', 'Previsto',
+               'Geração (kWh)', 'Valor a pagar', 'Variação mensal', 'Variação acumulada (%)', 'Saldo futuro projetado (R$)',
+               'Recebido', 'Situação', 'Projeção ajustada', 'Apurado pela geração', 'Juros', 'Desconto']
+    return (colunas, resumo), (detalhe, meses), percentuais
+
+
 @bp.get('/relatorios/exportar')
 @acesso('exportar')
 def exportar():
     quadro = request.args.get('quadro', '')
     por_modelo = quadro == 'completo'
-    args = ({campo: request.args[campo] for campo in (*FILTROS_RELATORIO_GERAL, 'busca') if campo in request.args}
-            if por_modelo else request.args)
+    args = periodo_relatorio({campo: request.args[campo] for campo in FILTROS_RELATORIO_GERAL if campo in request.args}
+                             if por_modelo else request.args)
     operacao = 'venda' if quadro == 'venda_sistema' else quadro or args.get('modalidade', '')
     titulo = nomes_modalidades().get(operacao) or QUADROS_FINANCEIROS.get(quadro)
     nome_operacao = secure_filename(normalizar_busca(titulo)).replace('_', '-')
     sintetico = visao_do_relatorio(args) == 'resumo'
     combinado = request.args.get('formato') == 'xlsx' and request.args.get('abas') == '1'
     try:
-        parcelas = filtros(args, carregar_relacoes=True)
-        if por_modelo and (sintetico or combinado):
-            grupos, total_geral = resumo_geral(parcelas, args)
+        if request.args.get('projecao') == '1':
+            return arquivo_exportacao(*linhas_projecao(projecao_vencimentos(args)), 'projecao_vencimentos')
+        parcelas, grupos, total_geral, por_modelo = dados_relatorio(
+            args, incluir_analise_excel=combinado and quadro == 'comodato_variavel'
+        )
     except ValueError as erro:
         abort(400, str(erro))
+    if request.args.get('analise') == '1':
+        if quadro != 'comodato_variavel' or not total_geral['desempenhos'] or request.args.get('formato') != 'xlsx':
+            abort(400, 'Selecione um cliente ou contrato de comodato variável.')
+        resumo, mensal, taxas = dados_analise_comodato(total_geral['desempenhos'])
+        return arquivo_exportacao(*resumo, 'analise_comodato', titulo_aba='Acumulado',
+                                  aba_adicional=('Parcelas', *mensal), percentuais=taxas)
+    if request.args.get('variavel') == '1':
+        return arquivo_exportacao(COLUNAS_VARIAVEL, total_geral['estimativas'], 'projecao_comodato')
     if sintetico or combinado:
-        resumo_cliente = [] if por_modelo else resumo_modelos_do_cliente(
-            parcelas, args.get('cliente_id') or args.get('cliente_legado'),
-        )
-        colunas = [('previsao', 'Previsto'), ('recebido', 'Recebido'), ('aberto', 'A receber'),
-                   ('atrasado', 'Em atraso')]
-        if request.args.get('quadro', '') in QUADROS_COM_MEDICAO:
-            colunas.append(('aguardando', 'Aguardando medição'))
-        if any(p.desconto for p in parcelas):
-            colunas.append(('desconto', 'Desconto'))
-        if any(p.juros for p in parcelas):
-            colunas.append(('juros', 'Juros'))
-        if resumo_cliente:
-            grupos, total_geral = resumo_cliente, resumo(parcelas)
-        elif not por_modelo:
-            grupos = [(cliente['nome'], cliente['totais']) for cliente in agrupar_clientes_relatorio(parcelas, sintetico=True)]
+        colunas = TOTAIS_VARIAVEL if quadro == 'comodato_variavel' else TOTAIS_GERAIS
         linhas_resumo = [[nome, *(totais[chave] for chave, _ in colunas)] for nome, totais in grupos]
-        if (por_modelo or resumo_cliente) and linhas_resumo:
+        if por_modelo or len(grupos) > 1:
             linhas_resumo.append(['Total geral', *(total_geral[chave] for chave, _ in colunas)])
-        cabecalho_resumo = ['Modelo de negócio' if por_modelo or resumo_cliente else 'Cliente', *(rotulo for _, rotulo in colunas)]
+        cabecalho_resumo = ['Modelo de negócio' if por_modelo else 'Cliente', *(rotulo for _, rotulo in colunas)]
+        if args.get('competencia'):
+            cabecalho_resumo.append('Competência')
+            ano, mes = args['competencia'].split('-')
+            for linha in linhas_resumo:
+                linha.append(f'{mes}/{ano}')
         if not combinado:
             return arquivo_exportacao(cabecalho_resumo, linhas_resumo, nome_operacao or 'financeiro_sintetico',
                                       titulo_aba='financeiro_sintetico')
-    cabecalho=['Contrato', 'Cliente', 'Modelo de negócio', 'Parcela', 'Vencimento', 'Previsão',
-                     'Valor real', 'Situação', 'Data pagamento', 'Recebido', 'Registrado por', 'Demonstração',
-                     'Fornecedor', 'Forma de pagamento', 'NF', 'Valor mensal de referência', 'Observação', 'Competência', 'Valor total', 'Desconto', 'Juros']
+    cabecalho = ['Contrato', 'Cliente', 'Modelo de negócio', 'Parcela', 'Vencimento', 'Valor total do contrato',
+                 'Valor da parcela', 'Situação', 'Data do pagamento', 'Valor recebido', 'Registrado por', 'Demonstração',
+                 'Fornecedor', 'Forma de pagamento', 'NF', 'Observação', 'Competência', 'Desconto', 'Juros']
     totais_contratos = {
-        contrato.id: resumo_contrato(contrato)['total'] if contrato.previsao_geracao is None else None
+        contrato.id: (total_geral['por_contrato'][contrato.id] if quadro == 'comodato_variavel' else valor_contrato_relatorio(contrato))
         for contrato in {p.contrato for p in parcelas}
     }
     linhas=[]
     for p in parcelas:
         r = p.recebimentos[0] if p.recebimentos else None
         linhas.append([p.contrato.codigo,p.contrato.nome_cliente,nomes_modalidades()[p.contrato.modalidade],
-            p.numero,p.vencimento.strftime('%d/%m/%Y'),p.previsao,p.valor_real,
-            'Quitada com desconto' if r and p.desconto else SITUACOES_RELATORIO[situacao(p)],
+            p.numero,p.vencimento.strftime('%d/%m/%Y'),totais_contratos[p.contrato_id],p.valor_real,
+            'Quitada com desconto' if r and p.desconto else SITUACOES_RELATORIO[situacao(p, total_geral.get('corte'))],
             r.data_pagamento.strftime('%d/%m/%Y') if r else '',r.valor if r else '',r.autor.nome if r else '',
             'Sim' if p.contrato.demonstracao else 'Não',p.contrato.fornecedor,p.contrato.forma_pagamento,p.nota_kit,
-            p.contrato.base_mensal,p.observacao or p.contrato.observacao_comercial,p.vencimento.strftime('%m/%Y'),
-            totais_contratos[p.contrato_id], p.desconto, p.juros])
+            p.observacao or p.contrato.observacao_comercial,p.vencimento.strftime('%m/%Y'),p.desconto,p.juros])
     if combinado:
         return arquivo_exportacao(cabecalho_resumo, linhas_resumo, nome_operacao or 'financeiro', titulo_aba='Sintético',
-                                   aba_adicional=('Analítico', cabecalho, linhas))
+                                   aba_adicional=('Analítico', cabecalho, linhas),
+                                   analise=dados_analise_comodato(total_geral['desempenhos'])
+                                   if quadro == 'comodato_variavel' and total_geral['desempenhos'] else None)
     return arquivo_exportacao(cabecalho, linhas, nome_operacao or 'financeiro', titulo_aba='financeiro')

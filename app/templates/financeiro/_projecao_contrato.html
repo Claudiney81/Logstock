@@ -1,0 +1,22 @@
+{% if projecao_contrato %}
+<section class="collapse no-print" id="projecao-contrato" aria-labelledby="titulo-projecao-contrato">
+  <h3 class="h6" id="titulo-projecao-contrato">Mês atual e próximos três meses</h3>
+  {% set estimativa = projecao_contrato.estimativa %}
+  <div class="table-responsive">
+    <table class="table fin-table">
+      <thead><tr><th>Mês</th><th>Recebido</th><th>Em aberto</th><th>Em atraso</th>
+        {% if estimativa %}<th>Sem medição (estimado)</th><th>Total projetado a receber</th>{% endif %}
+      </tr></thead>
+      <tbody>
+      {% for mes, valores in projecao_contrato.meses.items() %}
+        <tr><th scope="row">{{ mes.strftime('%m/%Y') }}</th>
+          <td>{{ valores.recebido|brl }}</td><td>{{ valores.aberto|brl }}</td><td>{{ valores.atrasado|brl }}</td>
+          {% if estimativa %}<td>{{ (valores.estimado or 0)|brl }}</td><td>{{ valores.projetado|brl }}</td>{% endif %}
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% if estimativa %}<p>Saldo projetado até o fim do contrato, incluindo parcelas em aberto <strong>{{ estimativa.saldo|brl }}</strong></p>{% endif %}
+</section>
+{% endif %}

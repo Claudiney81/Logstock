@@ -1,0 +1,42 @@
+<p>Marque as parcelas para editar valores ou vencimentos. Para remover, clique na linha desejada e redistribua o valor entre as demais selecionadas.</p>
+<div class="table-responsive" style="max-height:40vh">
+  <table class="table fin-table mb-0" id="parcelas-edicao">
+    <thead class="sticky-top bg-body"><tr>
+      <th><label><input type="checkbox" id="todas"> Selecionar todas</label></th>
+      <th>Vencimento</th><th>Valor (R$)</th><th>Ação</th>
+    </tr></thead>
+    <tbody>
+    {% for item in todas %}
+      <tr>
+        <td><label><input type="checkbox" name="selecionadas" value="{{ item.id }}"
+          {% if not item.valor_real or item.valor_real <= 0 %}disabled{% endif %}
+          data-centavos="{{ (item.valor_real * 100)|int if item.valor_real else 0 }}"> Parcela {{ item.numero }}</label>
+          <input type="hidden" name="removidas" value="{{ item.id }}" disabled></td>
+        <td><input type="date" class="form-control form-control-sm" name="vencimento" aria-label="Vencimento da parcela {{ item.numero }}" value="{{ item.vencimento.isoformat() }}" required disabled></td>
+        <td><input class="form-control form-control-sm" inputmode="decimal" name="valor" aria-label="Valor da parcela {{ item.numero }}" value="{{ item.valor_real if item.valor_real is not none else '' }}" required disabled></td>
+        <td><button type="button" class="btn btn-sm btn-outline-danger text-nowrap" data-remover-parcela
+          aria-label="Remover parcela {{ item.numero }}" data-numero="{{ item.numero }}"
+          {% if not item.valor_real or item.valor_real <= 0 %}disabled{% endif %}>Remover parcela</button></td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+<div class="d-flex flex-wrap gap-2 align-items-center my-3">
+  <button type="button" class="btn btn-outline-primary" id="adicionar-parcela" disabled>Adicionar parcela</button>
+  <output id="resumo-selecao" class="ms-md-auto" aria-live="polite"></output>
+</div>
+<div id="motivo-acordo" hidden>
+  <label class="form-label" for="motivo-renegociacao">Motivo da alteração</label>
+  <input class="form-control mb-3" id="motivo-renegociacao" name="motivo" maxlength="500" required disabled>
+</div>
+<button type="submit" class="btn btn-primary" id="salvar-acordo" disabled>Salvar alterações</button>
+<template id="nova-parcela">
+  <tr class="table-primary">
+    <td>Nova parcela</td>
+    <td><input type="date" name="vencimento" class="form-control form-control-sm" aria-label="Vencimento da nova parcela" required></td>
+    <td><input inputmode="decimal" name="valor" class="form-control form-control-sm" aria-label="Valor da nova parcela" required></td>
+    <td><button type="button" class="btn btn-sm btn-outline-danger text-nowrap" data-remover-parcela>Remover parcela</button></td>
+  </tr>
+</template>
+<script defer src="{{ url_for('static', filename='js/editar_parcelas.js', v=2) }}"></script>

@@ -1,6 +1,7 @@
 {% extends 'financeiro/base.html' %}
-{% block fin_title %}{{ titulo }}{% endblock %}
+{% block fin_title %}Cadastros{% endblock %}
 {% block fin_content %}
+{% include 'financeiro/_abas_cadastros.html' %}
 {% set fornecedor = tipo == 'fornecedores' %}
 <form method="post" class="fin-panel">
   <input type="hidden" name="csrf_token" value="{{ financeiro_token() }}">

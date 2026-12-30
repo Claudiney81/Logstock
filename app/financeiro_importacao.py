@@ -60,7 +60,7 @@ def ler_clientes(planilha):
         raise ValueError('Não foi possível ler o arquivo Excel. Confira se ele está íntegro.') from erro
 
 
-def ler_lancamentos_cliente(planilha, nome_cliente, aba_escolhida=None):
+def ler_lancamentos_cliente(planilha, nome_cliente, aba_escolhida=None, *, ignorar_abas=()):
     from datetime import date, datetime
     from decimal import Decimal
     from app.financeiro_service import dinheiro
@@ -109,6 +109,8 @@ def ler_lancamentos_cliente(planilha, nome_cliente, aba_escolhida=None):
                 if chave_aba not in abas or (aba_escolhida and chave_aba != aba_escolhida):
                     continue
                 encontrou_aba = True
+                if chave_aba in ignorar_abas:
+                    continue
                 comodato = abas[chave_aba]
                 linhas = aba.iter_rows(min_row=1, min_col=5, max_col=18, values_only=True)
                 cabecalho = next(linhas, ())
@@ -164,7 +166,7 @@ def ler_lancamentos_cliente(planilha, nome_cliente, aba_escolhida=None):
                     novo_grupo = grupo is None or any(grupo['dados'][campo] != valor
                                                        for campo, valor in dados_comerciais.items())
                     if novo_grupo:
-                        grupo = dict(aba=aba.title, inicio=linha, dados=dict(dados_comerciais, base=str(base) if base is not None else None),
+                        grupo = dict(aba=aba.title, origem="comodatos" if comodato else "vendas", inicio=linha, dados=dict(dados_comerciais, base=str(base) if base is not None else None),
                                      parcelas=[], base_informada=False)
                         grupos.append(grupo)
                     grupo['base_informada'] |= base is not None
@@ -176,7 +178,7 @@ def ler_lancamentos_cliente(planilha, nome_cliente, aba_escolhida=None):
                         conferir_recebido=conferir_recebido,
                         valor_auxiliar=str(valor_coluna_p) if valor_coluna_p is not None else None))
             if not encontrou_aba:
-                raise ValueError('A planilha não tem a aba escolhida.')
+                raise ValueError('A planilha precisa ter a aba Venda e Manutenção ou Comodatos.')
             for grupo in grupos:
                 if grupo['dados']['modalidade'] != 'comodato_fixo' or grupo['base_informada']:
                     continue

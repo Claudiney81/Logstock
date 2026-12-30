@@ -1,0 +1,3 @@
+{% macro aba_link(rotulo, destino, ativa) -%}
+<a class="nav-link{% if ativa %} active{% endif %}" href="{{ destino }}"{% if ativa %} aria-current="page"{% endif %}>{{ rotulo }}</a>
+{%- endmacro %}

@@ -1,0 +1,50 @@
+{% set estimar = projecao.values()|selectattr('estimado', 'ne', none)|list %}
+<section class="fin-panel" aria-labelledby="titulo-projecao">
+  <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+    <h2 id="titulo-projecao" class="h5 mb-0">Mês atual e próximos três meses</h2>
+    {% if financeiro_permitido('exportar') %}
+    <a class="small no-print" href="{{ url_for('financeiro.exportar', formato='csv', projecao=1, **filtros_exportacao) }}">CSV mensal</a>
+    {% endif %}
+  </div>
+  <div class="table-responsive">
+    <table class="table fin-table report-totals mb-0">
+      <thead><tr><th>Mês</th>{% for chave, rotulo in indicadores %}<th>{{ rotulo }}</th>{% endfor %}{% if estimar %}<th>{{ 'Total projetado a receber' if relatorio_geral else 'Estimativa de comodato variável' }}</th>{% endif %}</tr></thead>
+      <tbody>
+      {% for mes, grupo in projecao.items() %}
+        <tr>
+          <th scope="row">{{ mes.strftime('%m/%Y') }}{% if loop.first %} · Atual{% endif %}</th>
+          <td>{{ grupo.contratado|brl if grupo.contratado is not none else '—' }}</td>
+          <td>{{ grupo.recebido|brl }}</td>
+          <td>
+            {% if grupo.parcelas %}
+            <button type="button" class="btn btn-link p-0 no-print" data-bs-toggle="collapse"
+                    data-bs-target="#previsao-{{ loop.index }}" aria-expanded="false" aria-controls="previsao-{{ loop.index }}"
+                    aria-label="Ver parcelas em aberto de {{ mes.strftime('%m/%Y') }}, {{ grupo.aberto|brl }}">{{ grupo.aberto|brl }} ▾</button>
+            <span class="d-none d-print-inline">{{ grupo.aberto|brl }}</span>
+            {% else %}{{ grupo.aberto|brl }}{% endif %}
+          </td>
+          <td>{{ grupo.atrasado|brl }}</td>
+          {% if estimar %}<td>{{ grupo.projetado|brl if relatorio_geral else (grupo.estimado|brl if grupo.estimado is not none else '—') }}</td>{% endif %}
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% for mes, grupo in projecao.items() %}
+  {% if grupo.parcelas %}
+  <div class="collapse d-print-block" id="previsao-{{ loop.index }}">
+    <h3 class="h6 mt-3">Parcelas em aberto de {{ mes.strftime('%m/%Y') }}</h3>
+    <div class="table-responsive">
+      <table class="table fin-table mb-0">
+        <thead><tr><th>Vencimento</th><th>Cliente</th><th>Contrato</th><th>Parcela</th><th>Valor da parcela</th><th>Situação</th></tr></thead>
+        <tbody>{% for p in grupo.parcelas %}
+          <tr><td>{{ p.vencimento.strftime('%d/%m/%Y') }}</td><td>{{ p.contrato.nome_cliente }}</td>
+            <td>{{ p.contrato.codigo }}</td><td>{{ p.numero }}</td>
+            <td>{{ p.valor_real|brl }}</td><td>{{ situacao_financeira(p) }}</td></tr>
+        {% endfor %}</tbody>
+      </table>
+    </div>
+  </div>
+  {% endif %}
+  {% endfor %}
+</section>

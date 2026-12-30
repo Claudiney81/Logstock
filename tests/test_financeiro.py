@@ -182,6 +182,39 @@ class FinanceiroTests(unittest.TestCase):
         self.assertEqual(linhas[37]['previsao'], '1368.50')
         self.assertEqual(linhas[37]['observacao'], '')
 
+    def test_importacao_unificada_com_duas_abas_e_reenvio(self):
+        cliente = ClienteFinanceiro(nome='Teste conjunto', criado_por=1)
+        db.session.add(cliente)
+        db.session.commit()
+        rota = f'/financeiro/clientes/{cliente.id}/importar-lancamentos'
+        self.assertNotIn('name="tipo"', self.client.get(rota).get_data(as_text=True))
+        livro = Workbook()
+        venda = livro.active
+        venda.title = 'Venda e Manutenção'
+        venda.append([None]*4 + ['Cliente'])
+        venda.append([None]*4 + [cliente.nome,'Venda','Solar','123','Pix',500,date(2025,1,1)])
+        venda.append([None]*4 + ['Outro','Venda','Solar','555','Pix',200,date(2025,1,1)])
+        def conferir():
+            arquivo = io.BytesIO()
+            livro.save(arquivo)
+            arquivo.seek(0)
+            html = self.post(rota, planilha=(arquivo,'exemplo.xlsx')).get_data(as_text=True)
+            return html, re.search(r'name="previa" value="([^"]+)"', html)[1]
+        _, so_venda = conferir()
+        comodato = livro.create_sheet('Comodatos')
+        comodato.append([None]*4 + ['Cliente'])
+        comodato.append([None]*4 + [cliente.nome,700,'Comodato Fixo',None,None,700,700,date(2025,2,1)])
+        html, completa = conferir()
+        self.assertIn('2 parcelas em 2 contratos', html)
+        self.assertEqual(ContratoFinanceiro.query.count(), 0)
+        self.assertEqual(self.post(rota, previa=so_venda).status_code, 302)
+        self.assertEqual(self.post(rota, previa=completa).status_code, 409)
+        html, restante = conferir()
+        self.assertIn('1 parcela em 1 contrato', html)
+        self.assertEqual(self.post(rota, previa=restante).status_code, 302)
+        self.assertEqual(self.post(rota, previa=restante).status_code, 409)
+        self.assertEqual(ContratoFinanceiro.query.count(), 2)
+
     def test_importacao_individual_solicita_base_mensal_ausente(self):
         cliente = ClienteFinanceiro(nome='Romilson', criado_por=1)
         db.session.add(cliente)
@@ -252,11 +285,16 @@ class FinanceiroTests(unittest.TestCase):
                 detalhes = self.client.get(detalhe, query_string={**args, 'visao': 'detalhado'}).get_data(as_text=True)
                 csv = self.client.get(detalhe + '/exportar', query_string={**args, 'formato': 'csv'}).get_data(as_text=True)
                 for modelo, codigo in codigos.items():
-                    self.assertEqual(codigo in html, quadro != 'comodato_fixo' and modelo in modelos)
+                    presente = modelo in modelos and modelo != 'comodato_variavel'
+                    self.assertEqual(codigo in html, modelo in modelos)
                     self.assertEqual(codigo in detalhes, modelo in modelos)
-                    self.assertEqual(codigo in csv, modelo in modelos)
-                self.assertEqual('data-fin-metric="aguardando"' in html, quadro == 'comodato_variavel')
-                self.assertEqual('Aguardando medição (previsto)' in detalhes, quadro == 'comodato_variavel')
+                    self.assertEqual(codigo in csv, presente)
+                for tela in (html, detalhes):
+                    self.assertEqual(tela.count('Mês atual e próximos três meses'), 1)
+                    for rotulo in ('Valor total de contratos', 'Valor total recebido', 'Valor total a receber', 'Valor total em atraso'):
+                        self.assertIn(rotulo, tela)
+                    for removido in ('Aguardando medição', 'Total em atraso', 'Projeção de vencimentos', 'Valor previsto'):
+                        self.assertNotIn(removido, tela)
                 self.assertEqual('123,45' in html, quadro in ('completo', 'vendas'))
                 self.assertIn('inicio=2024-02-01', html)
                 self.assertIn('busca=Bucar', html)
@@ -266,13 +304,13 @@ class FinanceiroTests(unittest.TestCase):
         self.assertIn(codigos['comodato_variavel'], antigo.get_data(as_text=True))
         args = {'quadro': 'completo', 'visao': 'detalhado', **filtros}
         lista = self.client.get(detalhe, query_string=args).get_data(as_text=True)
-        self.assertIn('Clientes <span class="fin-muted">(1)</span>', lista)
-        self.assertNotIn('report-parcelas', lista)
-        self.assertIn('Ver parcelas de Bucar Engenharia', lista)
-        self.assertIn('imprimir=1', lista)
+        self.assertIn('report-parcelas', lista)
+        self.assertIn('Bucar Engenharia', lista)
+        self.assertIn('window.print()', lista)
         analitico = self.client.get(detalhe, query_string={**args, 'imprimir': 1})
-        for codigo in codigos.values():
-            self.assertIn(codigo, analitico.get_data(as_text=True))
+        for modelo, codigo in codigos.items():
+            # Sem medição, o contrato variável só participa da projeção consolidada.
+            self.assertEqual(codigo in analitico.get_data(as_text=True), modelo != 'comodato_variavel')
 
     def test_lista_de_clientes_do_relatorio_filtra_pagina_e_exportacao(self):
         cliente = ClienteFinanceiro(nome='ZZ Cadastrado', documento='12345678901', criado_por=1)
@@ -336,12 +374,12 @@ class FinanceiroTests(unittest.TestCase):
         geral = self.client.get(rota, query_string=filtros).get_data(as_text=True)
         self.assertIn('<h1>Relatório geral</h1>', geral)
         self.assertEqual(geral.count('id="visao"'), 1)
-        self.assertNotIn('id="busca"', geral)
+        self.assertIn('id="busca"', geral)
         self.assertNotIn('Período e opções do relatório', geral)
-        self.assertNotIn('Mês atual e próximos três meses', geral)
+        self.assertIn('Mês atual e próximos três meses', geral)
         self.assertIn('value="resumo" selected', geral)
         self.assertIn('Totais por modelo', geral)
-        self.assertIn('href="/financeiro/relatorios?quadro=completo&amp;visao=detalhado"', geral)
+        self.assertIn('href="/financeiro/relatorios?quadro=completo&amp;visao=resumo&amp;inicio=2024-02-01', geral)
         self.assertNotIn('Voltar ao relatório geral', geral)
         self.assertNotIn('todos do recorte', geral)
         self.assertIn('form="filtros-relatorio-geral" formaction="/financeiro/relatorios/exportar"', geral)
@@ -357,7 +395,7 @@ class FinanceiroTests(unittest.TestCase):
             **filtros, 'busca': '', 'formato': 'csv',
         }).get_data(as_text=True).splitlines()
         self.assertEqual(len(consolidado), 7)
-        for nome in ('Venda de sistema', 'Venda avulsa', 'Manutenção', 'Comodato fixo', 'Comodato variável'):
+        for nome in ('Venda de sistema', 'Venda de material', 'Manutenção', 'Comodato fixo', 'Comodato variável'):
             self.assertTrue(any(linha.startswith(f'{nome};') for linha in consolidado), nome)
         filtrado = self.client.get(rota + '/exportar', query_string={
             **filtros, 'formato': 'xlsx', 'abas': '1', 'visao': 'detalhado',
@@ -380,15 +418,15 @@ class FinanceiroTests(unittest.TestCase):
         self.assertIn('tipo=recebimentos', resumo_html)
         csv = self.client.get(rota + '/exportar', query_string={**args, 'formato': 'csv'}).get_data(as_text=True)
         self.assertEqual(csv.lstrip('\ufeff').splitlines(), [
-            'Cliente;Previsto;Recebido;A receber;Em atraso',
-            'Bucar Engenharia;1800,00;123,45;0,00;0,00',
+            'Cliente;Valor total de contratos;Valor total recebido;Valor total a receber;Valor total em atraso',
+            'Bucar Engenharia;172800,00;123,45;3600,00;3600,00',
         ])
         resposta = self.client.get(rota + '/exportar', query_string={**args, 'formato': 'xlsx'})
         livro = load_workbook(io.BytesIO(resposta.data), read_only=True)
         try:
             self.assertEqual(list(livro.active.values), [
-                ('Cliente', 'Previsto', 'Recebido', 'A receber', 'Em atraso'),
-                ('Bucar Engenharia', 1800, 123.45, 0, 0),
+                ('Cliente', 'Valor total de contratos', 'Valor total recebido', 'Valor total a receber', 'Valor total em atraso'),
+                ('Bucar Engenharia', 172800, 123.45, 3600, 3600),
             ])
         finally:
             livro.close()
@@ -405,7 +443,8 @@ class FinanceiroTests(unittest.TestCase):
                 self.assertEqual(resposta.status_code, 200)
                 combinado = load_workbook(io.BytesIO(resposta.data), read_only=True)
                 try:
-                    self.assertEqual(combinado.sheetnames, ['Sintético', 'Analítico'])
+                    esperado = ['Sintético', 'Analítico']
+                    self.assertEqual(combinado.sheetnames, esperado)
                     for aba, visao in [('Sintético', 'resumo'), ('Analítico', 'detalhado')]:
                         separada = self.client.get(rota + '/exportar', query_string={**parametros, 'visao': visao})
                         original = load_workbook(io.BytesIO(separada.data), read_only=True)
@@ -415,6 +454,335 @@ class FinanceiroTests(unittest.TestCase):
                             original.close()
                 finally:
                     combinado.close()
+
+    def test_total_variavel_60_parcelas(self):
+        from app.routes.financeiro import valor_contrato_relatorio
+        c = ContratoFinanceiro(codigo='VAR60', cliente='Teste', modalidade='comodato_variavel',
+            quantidade_parcelas=60, primeiro_vencimento=date(2024, 1, 1),
+            base_mensal=Decimal('1000'), criado_por=1)
+        gerar_parcelas(c)
+        for p in c.parcelas:
+            p.previsao = Decimal('700' if p.numero <= 36 else '930')
+        db.session.add(c)
+        db.session.commit()
+        for medicao, total in [(None, 47520), (750, 50691.33), (825, 52819.44)]:
+            if medicao:
+                medida = next(p for p in c.parcelas if p.valor_real is None)
+                medida.valor_real = Decimal(medicao)
+                medida.recebimentos.append(RecebimentoFinanceiro(
+                    valor=medida.valor_real, data_pagamento=medida.vencimento, criado_por=1))
+                db.session.commit()
+            self.assertEqual(valor_contrato_relatorio(c), Decimal(str(total)))
+            lista = self.client.get(f'/financeiro/lancamentos?contrato_id={c.id}&inicio=2024-01-01&fim=2024-01-31').get_data(as_text=True)
+            self.assertIn('Valor total previsto do contrato', lista)
+            self.assertIn('R$ ' + format(total, ',.2f').translate(str.maketrans(',.', '.,')), lista)
+            html = self.client.get('/financeiro/relatorios', query_string=dict(
+                quadro='comodato_variavel', inicio='2024-01-01', fim='2024-12-31')).get_data(as_text=True)
+            self.assertIn('R$ ' + format(total, ',.2f').translate(str.maketrans(',.', '.,')),
+                          html.split('data-fin-metric="contratado">')[1].split('</strong>')[0])
+        for p in c.parcelas[2:]:
+            p.valor_real = Decimal('700')
+        self.assertEqual(valor_contrato_relatorio(c), 42175)
+
+    def test_resumo_adonias_geral_e_variavel(self):
+        from financeiro_demo import montar_exemplo_adonias
+        ident = montar_exemplo_adonias(db, db.session.get(Usuario, 1), leituras=[900] * 12)
+        db.session.commit()
+        cliente = db.session.get(ContratoFinanceiro, ident).cliente_id
+        rota = '/financeiro/relatorios'
+        for visao in ('detalhado', 'resumo'):
+            filtros = dict(quadro='comodato_variavel', visao=visao)
+            html = self.client.get(rota, query_string=filtros).get_data(as_text=True)
+            self.assertIn('class="fin-panel d-none d-print-block" id="analise-impressa"', html)
+            self.assertNotIn('Baixar análise em Excel', html)
+            impressao = html.split('id="analise-impressa"', 1)[1].split('id="projecoes"', 1)[0]
+            self.assertIn('Memória de cálculo', impressao)
+            self.assertNotIn('<details', impressao)
+            self.assertIn('Valor estimado', html)
+            self.assertIn('62.705,95', html)
+            self.assertIn('7.667,33', html)
+            resposta = self.client.get(rota + '/exportar', query_string=dict(filtros, formato='xlsx', abas=1))
+            livro = load_workbook(io.BytesIO(resposta.data))
+            self.assertEqual(livro.sheetnames, ['Sintético', 'Analítico', 'Análise percentual'])
+            self.assertEqual(livro['Análise percentual']['H2'].value, 0.1)
+            self.assertEqual(livro['Análise percentual']['B137'].value, 132)
+            self.assertNotIn('Saldo futuro ajustado', [r[0] for r in livro['Sintético'].values])
+            livro.close()
+            for filtro in (dict(contrato_id=ident), dict(busca='Solar Horizonte')):
+                html = self.client.get(rota, query_string=dict(filtros, **filtro)).get_data(as_text=True)
+                self.assertIn('Acumulado do contrato', html)
+        for quadro in ('completo', 'comodato_variavel'):
+            filtros = dict(quadro=quadro, cliente_id=cliente, visao='resumo',
+                           inicio='2026-01-01', fim='2026-12-31')
+            html = self.client.get(rota, query_string=dict(filtros, imprimir=1)).get_data(as_text=True)
+            resposta = self.client.get(rota + '/exportar', query_string=dict(filtros, formato='xlsx', abas=1))
+            livro = load_workbook(io.BytesIO(resposta.data))
+            dados = {r[0]: r[1] for r in livro['Sintético'].values}
+            if quadro == 'completo':
+                self.assertNotIn('Acumulado do contrato', html)
+                self.assertNotIn('Ver estimativas por contrato', html)
+                self.assertNotIn('Índice de variação', dados)
+                self.assertNotIn('Saldo futuro ajustado', dados)
+                self.assertIn('6.300,00', html)
+                livro.close()
+                continue
+            resumo = html.split('Acumulado do contrato</h2>')[1].split('id="projecoes"')[0]
+            for valor in ('8.400,00', '7.560,00', '6.300,00', '-10,00%', '61.445,95'):
+                self.assertIn(valor, resumo)
+            self.assertNotIn('Índice de variação', dados)
+            self.assertEqual(livro.sheetnames, ['Sintético', 'Analítico', 'Análise percentual'])
+            analise = livro['Análise percentual']
+            self.assertEqual(analise['O1'].value, 'Variação da receita prevista (R$)')
+            self.assertEqual(analise['G2'].value, 0.9)
+            self.assertEqual(analise['G2'].number_format, '0.00%')
+            self.assertEqual(analise['B137'].value, 132)
+            livro.close()
+            resposta = self.client.get(rota + '/exportar', query_string=dict(filtros, formato='xlsx', analise=1))
+            livro = load_workbook(io.BytesIO(resposta.data))
+            titulos, valores = livro['Acumulado'].values
+            dados = dict(zip(titulos, valores))
+            self.assertEqual(livro['Parcelas'].max_row, 133)
+            self.assertEqual(livro['Parcelas']['H2'].number_format, '0.00%')
+            self.assertEqual(dados['Índice de redução (+) ou aumento (−)'], 0.1)
+            self.assertEqual(dados['Realizado sobre o previsto'], 0.9)
+            self.assertEqual(dados['Índice de variação'], -0.1)
+            self.assertEqual(dados['Saldo futuro ajustado'], 61445.95)
+            livro.close()
+
+    def test_ajuste_variavel_exclui_juros_descontos_e_baixas(self):
+        from app.financeiro_service import projecao_variavel
+        c = self.contrato()
+        p = c.parcelas[0]
+        p.previsao = Decimal('1000')
+        p.valor_real = Decimal('1240')
+        p.juros = Decimal('50')
+        p.desconto_concedido = Decimal('10')
+        e = projecao_variavel(c)
+        self.assertEqual(e['realizado'], 1200)
+        self.assertEqual(e['pendente'], 1240)
+        self.assertEqual(e['desempenho'], 120)
+        self.assertEqual(e['indice'], Decimal('16.67'))
+        self.assertEqual(e['mensal'], 1470)
+        self.assertEqual(sum(e['por_numero'].values()), e['futuro'])
+
+    def test_competencia_exclui_medicao_e_pagamento_posteriores(self):
+        c = self.contrato()
+        p, q = c.parcelas[:2]
+        p.valor_real = Decimal('630')
+        q.valor_real = Decimal('1890')
+        p.recebimentos.append(RecebimentoFinanceiro(
+            valor=p.valor_real, data_pagamento=date(2024,2,10), criado_por=1))
+        db.session.commit()
+        args = dict(quadro='comodato_variavel', competencia='2024-01', visao='detalhado',
+                    contrato_id=c.id, formato='xlsx', abas=1)
+        r = self.client.get('/financeiro/relatorios/exportar', query_string=args)
+        livro = load_workbook(io.BytesIO(r.data))
+        self.assertEqual(livro['Sintético']['C2'].value, 0)
+        self.assertEqual(livro['Análise percentual']['D2'].value, 630)
+        self.assertIsNone(livro['Análise percentual']['G7'].value)
+        self.assertIsNone(livro['Analítico']['I2'].value)
+        self.assertEqual(livro['Análise percentual']['M7'].value, 630)
+        livro.close()
+        self.assertEqual(q.valor_real, 1890)
+
+    def test_evolucao_solar_horizonte_no_excel(self):
+        from financeiro_demo import montar_exemplo_adonias
+        ident = montar_exemplo_adonias(db, db.session.get(Usuario, 1))
+        db.session.commit()
+        r = self.client.get('/financeiro/relatorios/exportar', query_string=dict(
+            contrato_id=ident, quadro='comodato_variavel', formato='xlsx', abas=1))
+        livro = load_workbook(io.BytesIO(r.data))
+        aba = livro['Análise percentual']
+        self.assertEqual(aba['I5'].value, 'Variação acumulada (%)')
+        self.assertEqual(aba['J5'].value, 'Saldo futuro projetado (R$)')
+        self.assertAlmostEqual(aba['I6'].value, 35 / 735)
+        self.assertEqual(aba['J6'].value, 79591.06)
+        self.assertAlmostEqual(aba['I17'].value, -427 / 8400)
+        self.assertEqual(aba['J17'].value, 64802.72)
+        self.assertIsNone(aba['I18'].value)
+        self.assertIsNone(aba['J18'].value)
+        self.assertEqual(aba['J17'].value, aba['K2'].value)
+        livro.close()
+
+    def test_exemplo_adonias(self):
+        from financeiro_demo import montar_exemplo_adonias
+        from app.financeiro_service import projecao_variavel
+        ident = montar_exemplo_adonias(db, db.session.get(Usuario, 1), leituras=[900] * 12)
+        c = db.session.get(ContratoFinanceiro, ident)
+        with patch('app.financeiro_service.hoje_local', return_value=date(2026, 12, 26)):
+            e = projecao_variavel(c)
+            self.assertEqual((e['previsto'], e['realizado'], e['recebido'], e['atraso'],
+                              e['indice']), (8400, 7560, 6300, 1260, -10))
+            self.assertEqual(e['original'], Decimal('68273.28'))
+            self.assertEqual(e['futuro'], Decimal('61445.95'))
+            self.assertEqual(sum(e['por_numero'].values()), e['futuro'])
+            p = c.parcelas[5]
+            p.recebimentos.append(RecebimentoFinanceiro(
+                valor=p.valor_real, data_pagamento=p.vencimento, criado_por=1))
+            atualizado = projecao_variavel(c)
+            self.assertEqual(atualizado['futuro'], e['futuro'])
+            self.assertEqual(atualizado['atraso'], 630)
+            self.assertEqual(atualizado['recebido'], 6930)
+            c.parcelas[12].valor_real = Decimal('707')
+            self.assertEqual(projecao_variavel(c)['indice'], Decimal('-9.22'))
+
+    def test_projecao_sem_medicao_respeita_previsoes_individuais(self):
+        from app.financeiro_service import projecao_variavel
+        c = self.contrato()
+        c.parcelas[1].previsao = Decimal('710.00')
+        db.session.commit()
+        esperado = Decimal('1260') * 35 + Decimal('710') + Decimal('900') * 12
+        self.assertEqual(projecao_variavel(c)['saldo'], esperado)
+        rota = '/financeiro/relatorios'
+        args = dict(quadro='comodato_variavel', competencia='2024-02', visao='resumo')
+        with patch('app.routes.financeiro.hoje_local', return_value=date(2024, 2, 1)):
+            html = self.client.get(rota, query_string=args).get_data(as_text=True)
+            self.assertIn('55.610,00', html)
+            mensal = self.client.get(rota + '/exportar', query_string=dict(
+                args, formato='csv', projecao=1)).get_data(as_text=True)
+            self.assertIn('02/2024;55610,00;0,00;0,00;0,00;;;;;;710,00', mensal)
+        xlsx = self.client.get(rota + '/exportar', query_string=dict(args, formato='xlsx', abas=1))
+        livro = load_workbook(io.BytesIO(xlsx.data))
+        self.assertEqual(list(livro.active.values)[1][1:5], (55610, 0, 55610, 0))
+        livro.close()
+
+    def test_projecao_kwh_inclui_leituras_em_aberto(self):
+        from app.financeiro_service import projecao_variavel
+        c = self.contrato()
+        c.tarifa_kwh = Decimal('1')
+        c.previsao_geracao = Decimal('1800')
+        for p, leitura in zip(c.parcelas, (2230, 2370, 2100)):
+            p.geracao_kwh = Decimal(leitura)
+            p.valor_real = previsao_comodato_reajustado(p.geracao_kwh, p.numero)
+        for p in c.parcelas[:2]:
+            p.recebimentos.append(RecebimentoFinanceiro(
+                valor=p.valor_real, data_pagamento=p.vencimento, criado_por=1))
+        e = projecao_variavel(c)
+        self.assertEqual(e['kwh'], Decimal('2233.33'))
+        self.assertEqual(e['mensal'], Decimal('1504.48'))
+        self.assertEqual(e['por_numero'][37], Decimal('1074.63'))
+        p = c.parcelas[2]
+        p.recebimentos.append(RecebimentoFinanceiro(
+            valor=p.valor_real, data_pagamento=p.vencimento, criado_por=1))
+        self.assertEqual(projecao_variavel(c)['kwh'], Decimal('2233.33'))
+        self.assertIsNone(c.parcelas[3].valor_real)
+
+    def test_projecao_variavel_acumulada(self):
+        from app.financeiro_service import projecao_variavel
+        c = self.contrato()
+        self.assertEqual(projecao_variavel(c)['mensal'], Decimal('1260'))
+        for p, valor, esperado in zip(c.parcelas, ('700', '770', '693'), ('700', '735', '721')):
+            p.valor_real = Decimal(valor)
+            p.recebimentos.append(RecebimentoFinanceiro(
+                valor=p.valor_real, data_pagamento=p.vencimento, criado_por=1))
+            self.assertEqual(projecao_variavel(c)['mensal'], Decimal(esperado))
+        db.session.commit()
+        args = dict(quadro='comodato_variavel', competencia='2024-04', visao='resumo')
+        rota = '/financeiro/relatorios'
+        with patch('app.routes.financeiro.hoje_local', return_value=date(2024, 4, 1)):
+            html = self.client.get(rota, query_string=args).get_data(as_text=True)
+            self.assertIn('29.973,00', html)
+            self.assertIn('29.973,00', html.split('Saldo estimado do comodato variável')[1])
+            self.assertIn('Posição em 01/04/2024', html)
+        xlsx = self.client.get(rota + '/exportar', query_string=dict(args, formato='xlsx', abas=1))
+        livro = load_workbook(io.BytesIO(xlsx.data))
+        self.assertEqual(list(livro.active.values)[1][1:5], (32136, 2163, 29973, 0))
+        livro.close()
+        self.assertIsNone(c.parcelas[3].valor_real)
+
+    def test_projecao_competencia_separa_atrasos_antecipacoes_e_medicoes(self):
+        c = self.contrato('venda', codigo='FIXO')
+        v = self.contrato('comodato_variavel', codigo='VAR')
+        v.cliente = 'Cliente variável'
+        c.parcelas[11].vencimento = date(2024, 12, 1)
+        c.parcelas[12].recebimentos.append(RecebimentoFinanceiro(
+            valor=Decimal('1800'), data_pagamento=date(2024, 12, 10), criado_por=1))
+        db.session.commit()
+        rota = '/financeiro/relatorios'
+        dados = dict(quadro='completo', competencia='2024-11')
+        with patch('app.routes.financeiro.hoje_local', return_value=date(2024, 12, 16)):
+            html = self.client.get(rota, query_string=dados).get_data(as_text=True)
+            self.assertIn('Mês atual e próximos três meses', html)
+            self.assertIn('Parcelas em aberto de 03/2025', html)
+            self.assertNotIn('Parcelas em aberto de 04/2025', html)
+            xlsx = self.client.get(rota + '/exportar', query_string=dict(dados, formato='xlsx', abas=1))
+            livro = load_workbook(io.BytesIO(xlsx.data))
+            self.assertEqual(livro.sheetnames, ['Sintético', 'Analítico'])
+            livro.close()
+            import csv as leitor_csv
+            mensal = self.client.get(rota + '/exportar', query_string=dict(
+                dados, projecao=1, formato='csv')).get_data(as_text=True)
+            colunas, *linhas = leitor_csv.reader(io.StringIO(mensal), delimiter=';')
+            self.assertNotIn('Aguardando medição (previsto)', colunas)
+            meses = [r for r in linhas if r[2]]
+            self.assertEqual([r[0] for r in meses], ['12/2024', '01/2025', '02/2025', '03/2025'])
+            self.assertEqual([r[3] for r in meses], ['1800,00', '0,00', '1800,00', '1800,00'])
+            self.assertEqual(meses[0][2], '1800,00')
+            self.assertIn('Total projetado a receber', html)
+            self.assertNotIn('Estimativa de comodato variável', html)
+            self.assertEqual(colunas[-1], 'Total projetado a receber')
+            self.assertEqual([r[-1] for r in meses], ['3060,00', '1260,00', '3060,00', '3060,00'])
+            self.assertEqual([r[8] for r in linhas if len(r) > 7 and r[7] == 'FIXO'], ['12', '14', '15'])
+            self.assertFalse(any('VAR' in r for r in linhas))
+            csv = self.client.get(rota + '/exportar', query_string=dict(
+                dados, projecao=1, busca='Bucar', formato='csv')).get_data(as_text=True)
+            self.assertIn('28/02/2025;Bucar Engenharia;FIXO;14;1800,00', csv)
+            self.assertNotIn('Cliente variável', csv)
+            self.assertNotIn('Aguardando medição', csv)
+
+    def test_relatorio_contrato_unico_com_vencidas_e_futuras(self):
+        contrato = self.contrato('venda', codigo='UNICO')
+        contrato.parcelas[0].recebimentos.append(RecebimentoFinanceiro(
+            valor=Decimal('1800'), data_pagamento=date(2024, 1, 31), criado_por=1))
+        db.session.commit()
+        for quadro in ('completo', 'venda_sistema'):
+            with self.subTest(quadro=quadro), patch('app.financeiro_service.hoje_local', return_value=date(2024, 3, 1)):
+                resposta = self.client.get('/financeiro/relatorios/exportar', query_string=dict(
+                    quadro=quadro, inicio='2024-01-01', fim='2024-03-31', formato='xlsx', abas=1))
+                livro = load_workbook(io.BytesIO(resposta.data))
+                self.assertEqual(livro.sheetnames, ['Sintético', 'Analítico'])
+                self.assertEqual(livro['Analítico'].max_row, 4)
+                self.assertEqual(list(livro['Sintético'].values)[1][1:], (86400, 1800, 3600, 1800))
+                livro.close()
+
+    def test_relatorio_competencia_e_colunas(self):
+        venda = self.contrato('venda', codigo='FIXO')
+        variavel = self.contrato('comodato_variavel', codigo='VAR')
+        variavel.cliente = 'Segundo Cliente'
+        db.session.commit()
+        rota = '/financeiro/relatorios'
+        dados = dict(quadro='completo', competencia='2024-02')
+        html = self.client.get(rota, query_string=dados).get_data(as_text=True)
+        self.assertIn('value="2024-02-29"', html)
+        self.assertIn('Competência 02/2024', html)
+        self.assertIn('Valor total de contratos', html)
+        self.assertIn('Todos os clientes', html)
+        self.assertEqual(self.client.get(rota, query_string=dict(dados, competencia='2024-13')).status_code, 400)
+        resposta = self.client.get(rota + '/exportar', query_string=dict(dados, formato='xlsx', abas=1))
+        livro = load_workbook(io.BytesIO(resposta.data))
+        aba = livro['Analítico']
+        self.assertFalse(aba.column_dimensions['A'].hidden)
+        self.assertIn('1', aba.print_title_rows)
+        cabecalho, *linhas = list(aba.values)
+        self.assertEqual(len(linhas), 1)
+        for campo in ('Valor mensal de referência', 'Valor real'):
+            self.assertNotIn(campo, cabecalho)
+        por_codigo = {linha[0]:dict(zip(cabecalho, linha)) for linha in linhas}
+        self.assertEqual(por_codigo['FIXO']['Valor total do contrato'], 86400)
+        self.assertEqual(por_codigo['FIXO']['Valor da parcela'], 1800)
+        self.assertNotIn('Valor previsto', cabecalho)
+        self.assertNotIn('VAR', por_codigo)
+        titulos, *resumo_geral = list(livro['Sintético'].values)
+        self.assertEqual(titulos[1:5], ('Valor total de contratos', 'Valor total recebido',
+                                        'Valor total a receber', 'Valor total em atraso'))
+        self.assertEqual(resumo_geral[-1][0], 'Total geral')
+        self.assertEqual(next(r for r in resumo_geral if r[0] == 'Total geral')[:5], ('Total geral', 142560, 0, 1800, 1800))
+        livro.close()
+        dados.update(busca=venda.cliente, visao='detalhado')
+        csv = self.client.get(rota + '/exportar', query_string=dados).get_data(as_text=True)
+        self.assertNotIn('Valor previsto', csv)
+        self.assertNotIn('Segundo Cliente', csv)
+        self.assertIn('29/02/2024;86400,00;1800,00', csv)
 
     def test_relatorio_geral_mantem_clientes_e_conta_pagamento_fora_do_vencimento(self):
         contrato = self.contrato('comodato_variavel', codigo='PAGAMENTO-ANTECIPADO')
@@ -430,9 +798,9 @@ class FinanceiroTests(unittest.TestCase):
         sintetico = self.client.get(rota, query_string=filtros).get_data(as_text=True)
         self.assertIn('R$ 1.181,00', sintetico)
         self.assertNotIn('Bucar Engenharia', sintetico)
-        self.assertNotIn('Cliente sem contrato', sintetico)
+        self.assertNotIn('Cliente sem contrato', sintetico.split('Imprimir / PDF')[-1])
         csv = self.client.get(rota + '/exportar', query_string={**filtros, 'formato': 'csv'}).get_data(as_text=True)
-        self.assertIn('Total geral;0,00;1181,00;0,00;0,00', csv)
+        self.assertIn('Total geral;52638,86;1181,00;0,00;0,00', csv)
         analitico = self.client.get(rota, query_string={**filtros, 'visao': 'detalhado'}).get_data(as_text=True)
         self.assertNotIn('Ver parcelas de Cliente sem contrato', analitico)
         filtrado = self.client.get(rota, query_string={**filtros, 'visao': 'detalhado', 'busca': 'Cliente sem contrato'}).get_data(as_text=True)
@@ -449,6 +817,69 @@ class FinanceiroTests(unittest.TestCase):
         c=ContratoFinanceiro(codigo=codigo,cliente='Bucar Engenharia',modalidade=modalidade,
             quantidade_parcelas=48,primeiro_vencimento=date(2024,1,31),base_mensal=Decimal('1800.00'),criado_por=1)
         gerar_parcelas(c);db.session.add(c);db.session.commit();return c
+
+    def test_indicadores_de_contrato_e_medicao(self):
+        cliente = ClienteFinanceiro(nome='Teste de indicadores', criado_por=1)
+        for tipo in ('comodato_fixo', 'comodato_variavel'):
+            contrato = self.contrato(tipo, tipo)
+            contrato.cadastro_cliente = cliente
+            db.session.commit()
+            for url in (f'/financeiro/clientes/{cliente.id}', f'/financeiro/contratos/{contrato.id}',
+                        f'/financeiro/lancamentos?contrato_id={contrato.id}'):
+                html = self.client.get(url).get_data(as_text=True)
+                self.assertNotIn('Lançamentos do cliente', html)
+                exibir_medicao = tipo == 'comodato_variavel' and '/clientes/' not in url
+                self.assertEqual('Aguardando medição' in html, exibir_medicao)
+                for titulo in ('Recebido', 'A receber', 'Em atraso'):
+                    self.assertIn(f'<span>{titulo}</span>', html)
+
+    def test_lancamentos_modelo_isolado_e_com_vencimento(self):
+        c = self.contrato()
+        fixo = self.contrato('comodato_fixo', 'FIXO')
+        fixo.cliente = 'Cliente somente fixo'
+        for i, p in enumerate(c.parcelas):
+            p.vencimento = hoje_local() + timedelta(days=i-1)
+        db.session.commit()
+        def buscar(**args):
+            resposta = self.client.get('/financeiro/lancamentos', query_string=args)
+            self.assertEqual(resposta.status_code, 200)
+            return resposta.get_data(as_text=True)
+        html = buscar(modalidade='comodato_variavel')
+        self.assertIn('Bucar Engenharia', html)
+        self.assertNotIn('Cliente somente fixo', html)
+        self.assertIn('Cliente somente fixo', buscar(modalidade='comodato_fixo'))
+        for i, status in enumerate(('Atrasado', 'Vence hoje', 'A vencer')):
+            html = buscar(modalidade='comodato_variavel', situacao=status)
+            for j, p in enumerate(c.parcelas[:3]):
+                self.assertEqual(f'id="medicao-{p.id}"' in html, i == j)
+
+    def test_medicao_contrato_sem_tarifa(self):
+        c = self.contrato()
+        p = c.parcelas[20]
+        lista = self.client.get(f'/financeiro/lancamentos?contrato_id={c.id}').get_data(as_text=True)
+        self.assertIn('Geração do mês (kWh)</th><th>Valor a pagar</th>', lista)
+        self.assertNotIn('Lançar kWh', lista)
+        self.assertNotIn('>Editar parcela</a>', lista)
+        self.assertIn('>Registrar pagamento</a>', lista)
+        url = f'/financeiro/parcelas/{p.id}'
+        pagamento = self.client.get(url + '/lancamento?acao=receber').get_data(as_text=True)
+        self.assertIn('Lançar kWh', pagamento)
+        self.assertIn('>Editar parcela</a>', pagamento)
+        tela = self.client.get(url + '/lancamento?acao=editar&medir=1').get_data(as_text=True)
+        self.assertNotIn('name="tarifa_inicial"', tela)
+        self.assertNotIn('name="vencimento"', tela)
+        self.assertNotIn('name="observacao"', tela)
+        self.assertIn('name="geracao_kwh"', tela)
+        self.post(url + '/apurar', versao=p.versao, medir='1', geracao_kwh='abc')
+        self.assertIsNone(p.geracao_kwh)
+        p.valor_real = Decimal('1712.17')
+        db.session.commit()
+        salvo = self.post(url + '/apurar', versao=p.versao, medir='1', geracao_kwh='362', destino='lancamento')
+        self.assertIn('/lancamento?acao=receber', salvo.location)
+        self.assertFalse(p.recebimentos)
+        self.assertIsNone(c.tarifa_kwh)
+        self.assertEqual(p.valor_real, Decimal('255.93'))
+        self.assertEqual(p.geracao_kwh, Decimal('362'))
 
     def test_pagamento_a_vista_exige_uma_parcela(self):
         cliente = ClienteFinanceiro(nome='Cliente à vista', ativo=True, criado_por=1)
@@ -484,9 +915,36 @@ class FinanceiroTests(unittest.TestCase):
         self.assertEqual(self.post('/financeiro/contratos/novo', **dados, nota_kit='NF-A/123').status_code, 302)
         parcela = ContratoFinanceiro.query.one().parcelas[0]
         self.assertEqual(parcela.nota_kit, 'NF-A/123')
+        editar = self.client.get(f'/financeiro/parcelas/{parcela.id}/lancamento?acao=editar').get_data(as_text=True)
+        self.assertNotIn('name="nota_kit"', editar)
         self.post(f'/financeiro/parcelas/{parcela.id}/apurar', versao=parcela.versao,
                   nota_kit='ABC', valor_real='100', observacao='Correção da NF')
         self.assertEqual(parcela.nota_kit, 'NF-A/123')
+
+    def test_selecao_cliente_contrato_quitado_e_em_andamento(self):
+        cliente = ClienteFinanceiro(nome='Bucar Engenharia Ltda', criado_por=1)
+        db.session.add(cliente)
+        pago = self.contrato('comodato_fixo', 'PAGO-1')
+        pago.cadastro_cliente = cliente
+        for p in pago.parcelas:
+            p.recebimentos.append(RecebimentoFinanceiro(
+                valor=p.previsao, data_pagamento=p.vencimento, criado_por=1))
+        db.session.commit()
+        url = f'/financeiro/lancamentos?cliente_id={cliente.id}'
+        html = self.client.get(url).get_data(as_text=True)
+        self.assertIn(cliente.nome, html)
+        self.assertIn('>Quitado</span>', html)
+        self.assertIn('>Abrir contrato</a>', html)
+        self.assertNotIn('Editar pagamento', html)
+        self.assertIn('Editar pagamento', self.client.get(
+            f'/financeiro/lancamentos?contrato_id={pago.id}').get_data(as_text=True))
+        aberto = self.contrato('comodato_fixo', 'ABERTO-2')
+        aberto.cadastro_cliente = cliente
+        db.session.commit()
+        html = self.client.get(url).get_data(as_text=True)
+        self.assertEqual(html.count('>Abrir contrato</a>'), 2)
+        self.assertLess(html.index('ABERTO-2'), html.index('PAGO-1'))
+        self.assertIn('>Em andamento</span>', html)
 
     def test_lancamentos_abrem_o_contrato_selecionado_do_cliente(self):
         from html import unescape
@@ -497,19 +955,21 @@ class FinanceiroTests(unittest.TestCase):
         busca = self.client.get('/financeiro/lancamentos', query_string={'busca': fixo.cliente})
         html = busca.get_data(as_text=True)
         self.assertEqual(busca.status_code, 200)
-        self.assertIn('· FIXO-1', html)
-        self.assertIn('· FIXO-2', html)
+        self.assertIn('>FIXO-1', html)
+        self.assertIn('>FIXO-2', html)
         self.assertNotIn('<th>Parcela</th>', html)
         link = re.search(rf'href="([^"]*contrato_id={variavel.id}(?:&amp;[^"]*)?)"', html)
         self.assertIsNotNone(link)
         detalhe = self.client.get(unescape(link.group(1))).get_data(as_text=True)
         self.assertIn('VARIAVEL-1', detalhe)
-        self.assertIn('<th>Valor apurado</th>', detalhe)
+        self.assertNotIn('name="modalidade"', detalhe)
+        self.assertNotIn('data-fin-voltar', detalhe)
+        self.assertNotIn('<th>Valor apurado</th>', detalhe)
         self.assertNotIn('FIXO-1', detalhe)
         self.assertNotIn(outro_fixo.codigo, detalhe)
         volta = re.search(r'href="([^"]+)">Contratos do cliente</a>', detalhe)
         self.assertIsNotNone(volta)
-        self.assertIn('· FIXO-1', self.client.get(unescape(volta.group(1))).get_data(as_text=True))
+        self.assertIn('>FIXO-1', self.client.get(unescape(volta.group(1))).get_data(as_text=True))
 
     def test_editar_observacao_de_parcela_paga_preserva_o_recebimento(self):
         contrato = self.contrato('comodato_fixo')
@@ -519,7 +979,13 @@ class FinanceiroTests(unittest.TestCase):
             valor=Decimal('0.00'), data_pagamento=date(2024, 2, 1), criado_por=1,
         ))
         db.session.commit()
-        self.assertIn('Nota Cancelada', self.client.get(f'/financeiro/contratos/{contrato.id}').get_data(as_text=True))
+        pagina = self.client.get(f'/financeiro/contratos/{contrato.id}').get_data(as_text=True)
+        tabela = pagina.split('Parcelas do contrato', 1)[1].split('</table>', 1)[0]
+        self.assertIn('<th>Valor</th><th>Recebido</th>', tabela)
+        self.assertNotIn('Nota Cancelada', tabela)
+        self.assertNotIn('>Pago<', tabela)
+        self.assertIn('Nota Cancelada', self.client.get(
+            f'/financeiro/parcelas/{parcela.id}/lancamento?acao=observacao').get_data(as_text=True))
         relatorio = self.client.get('/financeiro/relatorios', query_string={'contrato_id': contrato.id}).get_data(as_text=True)
         self.assertIn('<th scope="col">Observação</th>', relatorio)
         self.assertIn('Nota Cancelada', relatorio)
@@ -567,11 +1033,17 @@ class FinanceiroTests(unittest.TestCase):
             nome = f'Cliente solar {indice}'
             self.post('/financeiro/clientes/novo', nome=nome, ativo='1')
             cliente = ClienteFinanceiro.query.filter_by(nome=nome).one()
-            quantidade = 40 if tipo == 'comodato_variavel' else 1 if tipo == 'venda_avulsa' else 5
+            quantidade = {'comodato_variavel': 168, 'comodato_fixo': 60, 'venda_avulsa': 1}.get(tipo, 5)
             datas = [vencimento_mensal(hoje, i - 1).isoformat() for i in range(quantidade)]
-            resposta = self.post('/financeiro/contratos/novo', cliente_id=str(cliente.id), codigo=f'SOLAR-{indice}',
-                modalidade=tipo, quantidade_parcelas=str(quantidade), calendario='1', vencimentos=datas,
-                valor_total='5000,01' if tipo != 'comodato_variavel' else '', base_mensal='1800')
+            dados = dict(cliente_id=str(cliente.id), codigo=f'SOLAR-{indice}', modalidade=tipo,
+                         quantidade_parcelas=str(quantidade), calendario='1', vencimentos=datas,
+                         valor_total='5000,01' if tipo != 'comodato_variavel' else '', base_mensal='1800')
+            if tipo == 'comodato_fixo':
+                dados.update(primeiro_vencimento=datas[0], valor_total='5000', base_mensal='1000')
+                dados.pop('quantidade_parcelas')
+                dados.pop('calendario')
+                dados.pop('vencimentos')
+            resposta = self.post('/financeiro/contratos/novo', **dados)
             self.assertEqual(resposta.status_code, 302)
             contrato = ContratoFinanceiro.query.filter_by(codigo=f'SOLAR-{indice}').one()
             self.assertEqual([p.vencimento.isoformat() for p in contrato.parcelas], datas)
@@ -580,7 +1052,8 @@ class FinanceiroTests(unittest.TestCase):
                 self.assertEqual(contrato.parcelas[36].previsao, Decimal('900.00'))
                 self.assertIsNone(contrato.parcelas[0].valor_real)
             else:
-                self.assertEqual(resumo(contrato.parcelas)['apurado'], Decimal('5000.01'))
+                esperado = Decimal('60000') if tipo == 'comodato_fixo' else Decimal('5000.01')
+                self.assertEqual(resumo(contrato.parcelas)['apurado'], esperado)
 
         venda = ContratoFinanceiro.query.filter_by(modalidade='venda').one()
         origem, *seguintes = venda.parcelas
@@ -631,7 +1104,7 @@ class FinanceiroTests(unittest.TestCase):
         self.assertIn(f'<h1>{venda.nome_cliente}</h1>', html)
         self.assertNotIn('Mais filtros', html)
         self.assertIn('id="visao"', html)
-        self.assertNotIn('Mês atual e próximos três meses', html)
+        self.assertIn('Mês atual e próximos três meses', html)
 
     def test_novo_lancamento_com_valores_por_parcela(self):
         self.post('/financeiro/clientes/novo', nome='Cliente parcelas personalizadas', ativo='1')
@@ -645,24 +1118,55 @@ class FinanceiroTests(unittest.TestCase):
         self.assertEqual(contrato.valor_total, Decimal('1000'))
         self.assertEqual([p.valor_real for p in contrato.parcelas], [Decimal('250'), Decimal('750')])
 
+    def test_novo_comodato_fixo_calcula_parcelas_a_partir_do_cabecalho(self):
+        self.post('/financeiro/clientes/novo', nome='Cliente comodato fixo', ativo='1')
+        cliente = ClienteFinanceiro.query.one()
+        formulario = self.client.get('/financeiro/contratos/novo?modalidade=comodato_fixo').get_data(as_text=True)
+        for campo in ('base_mensal', 'primeiro_vencimento', 'valor_total'):
+            self.assertIn(f'name="{campo}"', formulario)
+        for campo in ('forma_pagamento', 'quantidade_parcelas', 'vencimentos', 'valores_parcelas'):
+            self.assertNotIn(f'name="{campo}"', formulario)
+        resposta = self.post('/financeiro/contratos/novo', cliente_id=str(cliente.id), modalidade='comodato_fixo',
+                             base_mensal='100,00', primeiro_vencimento='2027-01-31', valor_total='250,00')
+        self.assertEqual(resposta.status_code, 302)
+        contrato = ContratoFinanceiro.query.one()
+        self.assertEqual(contrato.quantidade_parcelas, 60)
+        self.assertEqual(contrato.valor_total, Decimal('6000.00'))
+        self.assertIsNone(contrato.forma_pagamento)
+        self.assertEqual(len(contrato.parcelas), 60)
+        self.assertEqual(contrato.parcelas[1].vencimento, date(2027, 2, 28))
+        self.assertEqual(contrato.parcelas[-1].vencimento, date(2031, 12, 31))
+        self.assertTrue(all(p.valor_real == Decimal('100') for p in contrato.parcelas))
+        ficha = self.client.get(f'/financeiro/contratos/{contrato.id}').get_data(as_text=True)
+        listagem = self.client.get(f'/financeiro/lancamentos?contrato_id={contrato.id}').get_data(as_text=True)
+        self.assertNotIn('<th>Valor previsto</th>', ficha)
+        self.assertNotIn('<th>Valor previsto</th>', listagem)
+
     def test_previsao_comodato_reajusta_tarifa_a_cada_12_parcelas(self):
         base = Decimal('1000')
         for numero, esperado in ((1, '700.00'), (12, '700.00'), (13, '707.00'),
                                  (25, '714.07'), (36, '714.07'), (37, '515.15')):
             self.assertEqual(previsao_comodato_reajustado(base, numero), Decimal(esperado))
+        self.assertEqual(previsao_comodato_reajustado(base, 1, Decimal('2.00')), Decimal('1400.00'))
+        base_contratada = Decimal('10000')
+        for numero, esperado in ((1, '7000.00'), (13, '7070.00'), (25, '7140.70'), (37, '5151.51')):
+            self.assertEqual(previsao_comodato_reajustado(base_contratada, numero), Decimal(esperado))
 
     def test_novo_comodato_variavel_gera_calendario_e_previsoes(self):
         self.post('/financeiro/clientes/novo', nome='Cliente com previsão de geração', ativo='1')
         cliente = ClienteFinanceiro.query.one()
         formulario = self.client.get('/financeiro/contratos/novo?modalidade=comodato_variavel')
         html = formulario.get_data(as_text=True)
-        for campo in ('previsao_geracao', 'primeiro_vencimento', 'tarifa_kwh', 'quantidade_parcelas'):
+        self.assertIn('Base de geração contratada (kWh)', html)
+        self.assertNotIn('Base de geração contratada (R$)', html)
+        for campo in ('previsao_geracao', 'primeiro_vencimento', 'tarifa_kwh'):
             self.assertIn(f'name="{campo}"', html)
-        for campo in ('forma_pagamento', 'valor_total', 'valores_parcelas'):
+        self.assertNotIn('name="quantidade_parcelas"', html)
+        for campo in ('forma_pagamento', 'valor_total', 'valores_parcelas', 'prazo', 'prazo_unidade'):
             self.assertNotIn(f'name="{campo}"', html)
         dados = dict(cliente_id=str(cliente.id), modalidade='comodato_variavel',
-                     quantidade_parcelas='37', primeiro_vencimento='2027-01-31',
-                     previsao_geracao='1.000,00', tarifa_kwh='1,00')
+                     prazo='4', prazo_unidade='anos', primeiro_vencimento='2027-01-31',
+                     previsao_geracao='1.000,00', tarifa_kwh='2,00')
         invalido = self.post('/financeiro/contratos/novo', **dict(dados, tarifa_kwh='0'))
         self.assertEqual(invalido.status_code, 200)
         self.assertEqual(ContratoFinanceiro.query.count(), 0)
@@ -672,15 +1176,18 @@ class FinanceiroTests(unittest.TestCase):
         self.assertIsNone(contrato.valor_total)
         self.assertIsNone(contrato.forma_pagamento)
         self.assertEqual(contrato.previsao_geracao, Decimal('1000.00'))
-        self.assertEqual(contrato.tarifa_kwh, Decimal('1.00'))
-        self.assertEqual(len(contrato.parcelas), 37)
+        self.assertEqual(contrato.tarifa_kwh, Decimal('2.00'))
+        self.assertEqual(contrato.quantidade_parcelas, 168)
+        self.assertEqual(len(contrato.parcelas), 168)
         self.assertEqual(contrato.parcelas[1].vencimento, date(2027, 2, 28))
         self.assertEqual(contrato.parcelas[2].vencimento, date(2027, 3, 31))
-        for numero, previsto in ((1, '700.00'), (13, '707.00'), (25, '714.07'), (37, '515.15')):
+        for numero, previsto in ((1, '1400.00'), (13, '1414.00'), (25, '1428.14'),
+                                 (36, '1428.14'), (37, '1030.30'), (48, '1030.30')):
             self.assertEqual(contrato.parcelas[numero - 1].previsao, Decimal(previsto))
         self.assertTrue(all(p.valor_real is None for p in contrato.parcelas))
         ficha = self.client.get(resposta.location).get_data(as_text=True)
-        self.assertIn('1,0201/kWh', ficha)
+        self.assertIn('Base de geração contratada</dt><dd>1.000,00 kWh', ficha)
+        self.assertNotIn('/kWh', ficha)
         self.assertNotIn('Valor total do contrato', ficha)
         colunas = r'<th>Valor previsto</th>\s*<th>Valor pago</th><th>Data do pagamento</th>'
         self.assertRegex(ficha, colunas)
@@ -690,18 +1197,55 @@ class FinanceiroTests(unittest.TestCase):
         self.post(f'/financeiro/parcelas/{primeira.id}/receber', versao=primeira.versao,
                   valor='650', data_pagamento=hoje_local().isoformat())
         db.session.expire_all()
+        self.assertFalse(primeira.recebimentos)
+        self.assertIsNone(primeira.valor_real)
+        self.post(f'/financeiro/parcelas/{primeira.id}/apurar', versao=primeira.versao, geracao_kwh='500')
+        self.post(f'/financeiro/parcelas/{primeira.id}/receber', versao=primeira.versao,
+                  valor='700', data_pagamento=hoje_local().isoformat())
+        db.session.expire_all()
+        self.assertEqual(contrato.quantidade_parcelas, 168)
+        self.assertEqual(contrato.parcelas[-1].numero, 168)
+        self.assertEqual(contrato.parcelas[-1].vencimento, date(2040, 12, 31))
         listagem = self.client.get(f'/financeiro/lancamentos?contrato_id={contrato.id}').get_data(as_text=True)
         self.assertRegex(listagem, colunas)
         datas_pagamento = re.escape(hoje_local().strftime('%d/%m/%Y'))
-        self.assertRegex(listagem, rf'<td>R\$ 700,00</td>\s*<td>R\$ 650,00</td>\s*<td>{datas_pagamento}</td>')
+        self.assertRegex(listagem, rf'<td>R\$ 1\.400,00\s*</td>\s*<td><small class="text-nowrap">R\$ 700,00</small></td>\s*<td>{datas_pagamento}</td>')
+
+        for numero, esperado in ((12, '700.00'), (13, '707.00'), (25, '714.07'), (37, '515.15')):
+            parcela = contrato.parcelas[numero - 1]
+            url = f'/financeiro/parcelas/{parcela.id}'
+            tela = self.client.get(url + '/lancamento?acao=editar')
+            self.assertNotIn(b'Leitura real', tela.data)
+            self.assertIn(b'name="geracao_kwh"', tela.data)
+            self.assertIn(b'>Salvar</button>', tela.data)
+            self.assertNotIn(b'Salvar e registrar', tela.data)
+            self.assertIn(f'id="medicao-{parcela.id}"', listagem)
+            salvo = self.post(url + '/apurar', versao=parcela.versao, geracao_kwh='500,00', valor_real='1', destino='lancamento')
+            self.assertIn(url + '/lancamento', salvo.location)
+            db.session.expire_all()
+            self.assertEqual(parcela.geracao_kwh, Decimal('500'))
+            self.assertEqual(parcela.valor_real, Decimal(esperado))
+        lista = self.client.get(f'/financeiro/lancamentos?contrato_id={contrato.id}').get_data(as_text=True)
+        self.assertIn('Geração do mês (kWh)</th><th>Valor a pagar</th>', lista)
+        self.assertNotIn('name="geracao_kwh"', lista)
+        self.assertNotIn('>Salvar</button>', lista)
+        self.assertIn('R$ 707,00', lista)
+        self.assertNotIn('Medição R$ 707,00', lista)
+        from app.financeiro_service import projecao_variavel
+        estimativa = projecao_variavel(contrato)
+        pendentes = [p for p in contrato.parcelas if p.valor_real is None]
+        self.assertEqual(estimativa['mensal'], Decimal('700.00'))
+        self.assertEqual(estimativa['futuro'], (sum(p.previsao for p in pendentes)
+                                                * estimativa['realizado'] / estimativa['previsto']).quantize(Decimal('.01')))
+        self.assertEqual(contrato.parcelas[12].previsao, Decimal('1414.00'))
 
     def test_comodato_variavel_calcula_previsao_a_partir_do_total(self):
         self.post('/financeiro/clientes/novo', nome='Cliente de comodato', ativo='1')
         cadastro = ClienteFinanceiro.query.one()
-        quantidade = 160
+        quantidade = 168
         datas = [vencimento_mensal(date(2026, 12, 19), i).isoformat() for i in range(quantidade)]
         resposta = self.post('/financeiro/contratos/novo', cliente_id=str(cadastro.id), modalidade='comodato_variavel',
-                             calendario='1', quantidade_parcelas=quantidade, valor_total='15.000,00', vencimentos=datas)
+                             calendario='1', quantidade_parcelas=quantidade, valor_total='15.750,00', vencimentos=datas)
         self.assertEqual(resposta.status_code, 302)
         contrato = ContratoFinanceiro.query.one()
         self.assertEqual(contrato.base_mensal, Decimal('93.75'))
@@ -712,16 +1256,43 @@ class FinanceiroTests(unittest.TestCase):
     def test_comodato_variavel_soma_bases_individuais(self):
         self.post('/financeiro/clientes/novo', nome='Cliente com bases individuais', ativo='1')
         cadastro = ClienteFinanceiro.query.one()
-        datas = [vencimento_mensal(date(2027, 1, 10), i).isoformat() for i in range(37)]
+        datas = [vencimento_mensal(date(2027, 1, 10), i).isoformat() for i in range(168)]
         resposta = self.post('/financeiro/contratos/novo', cliente_id=str(cadastro.id),
-                             modalidade='comodato_variavel', calendario='1', quantidade_parcelas='37',
-                             vencimentos=datas, valores_parcelas=['100,00'] * 35 + ['250,05', '350,05'])
+                             modalidade='comodato_variavel', calendario='1', quantidade_parcelas='168',
+                             vencimentos=datas, valores_parcelas=['100,00'] * 35 + ['250,05', '350,05'] + ['100,00'] * 131)
         self.assertEqual(resposta.status_code, 302)
         contrato = ContratoFinanceiro.query.one()
-        self.assertEqual(contrato.valor_total, Decimal('4100.10'))
+        self.assertEqual(contrato.valor_total, Decimal('17200.10'))
         self.assertEqual(contrato.parcelas[35].previsao, Decimal('175.04'))
         self.assertEqual(contrato.parcelas[36].previsao, Decimal('175.03'))
         self.assertTrue(all(parcela.valor_real is None for parcela in contrato.parcelas))
+
+    def test_apurar_e_receber_variavel_juntos(self):
+        c = self.contrato()
+        p = c.parcelas[0]
+        url = f'/financeiro/parcelas/{p.id}'
+        for pagina in (f'/financeiro/contratos/{c.id}', f'/financeiro/lancamentos?contrato_id={c.id}'):
+            self.assertIn(url + '/lancamento?acao=receber', self.client.get(pagina).get_data(as_text=True))
+        tela = self.client.get(url + '/lancamento?acao=receber').get_data(as_text=True)
+        self.assertNotIn('name="valor_apurado"', tela)
+        self.assertIn('name="registrar_leitura"', tela)
+        self.assertIn('1.260,00', tela)
+        dados = dict(versao=p.versao, valor='900', data_pagamento=hoje_local().isoformat())
+        self.post(url + '/receber', **dados)
+        self.post(url + '/receber', **dict(dados, registrar_leitura='1', data_pagamento='invalida'))
+        db.session.expire_all()
+        self.assertIsNone(p.valor_real)
+        self.assertFalse(p.recebimentos)
+        self.post(url + '/receber', **dados, registrar_leitura='1')
+        db.session.expire_all()
+        self.assertEqual(p.valor_real, Decimal('900'))
+        self.assertEqual(p.recebimentos[0].valor, Decimal('900'))
+        self.assertEqual(p.previsao, Decimal('1260'))
+        url_lista = f'/financeiro/lancamentos?contrato_id={c.id}'
+        self.assertEqual(self.client.get(url_lista).get_data(as_text=True).split('1/48</td>')[1].split('</tr>')[0].count('R$ 900,00'), 1)
+        c.parcelas[1].valor_real = Decimal('780')
+        db.session.commit()
+        self.assertIn('Medição R$ 780,00', self.client.get(url_lista).get_data(as_text=True))
 
     def test_pagamento_parcial_do_contrato_cobre_varias_parcelas(self):
         contrato = self.contrato(modalidade='venda')
@@ -765,7 +1336,7 @@ class FinanceiroTests(unittest.TestCase):
         for texto in ('Valor total do contrato', '10.000,00', '4.000,00', 'Editar pagamento'):
             self.assertIn(texto, pagina)
         self.assertNotIn('Saldo em aberto', pagina)
-        self.assertNotIn('6.000,00', pagina)
+        self.assertIn('<span>A receber</span><strong>R$ 6.000,00</strong>', pagina)
         edicao = self.client.get(f'/financeiro/parcelas/{parcela.id}/lancamento?acao=corrigir').get_data(as_text=True)
         self.assertEqual(edicao.count('Valor recebido (R$)'), 1)
         for texto in ('Valor registrado', 'Valor total do contrato', 'Vence em'):
@@ -832,6 +1403,58 @@ class FinanceiroTests(unittest.TestCase):
         self.assertIn('9.500,00', html)
         self.assertIn('500,00', html)
 
+    def test_cancelar_desconto_em_aberto(self):
+        c = ContratoFinanceiro(codigo='CANCELAR', cliente='Cliente teste', modalidade='comodato_fixo',
+            quantidade_parcelas=2, primeiro_vencimento=hoje_local(), base_mensal=Decimal('500'),
+            valor_total=Decimal('1000'), criado_por=1)
+        gerar_parcelas(c)
+        db.session.add(c)
+        db.session.commit()
+        p = c.parcelas[0]
+        base = f'/financeiro/parcelas/{p.id}'
+        cancelar = base + '/cancelar-desconto'
+        editar = base + '/lancamento?acao=editar'
+        self.assertNotIn(cancelar, self.client.get(editar).get_data(as_text=True))
+        def ajustar(tipo, valor):
+            self.post(f'/financeiro/contratos/{c.id}/ajustar/{tipo}?parcela_id={p.id}',
+                      versao=p.versao, valor=valor, motivo='Acordo')
+            db.session.expire_all()
+        ajustar('desconto', '20')
+        html = self.client.get(editar).get_data(as_text=True)
+        self.assertIn(cancelar, html)
+        self.assertIn('voltará a R$ 500,00', html)
+        versao = p.versao
+        ajustar('desconto', '10')
+        self.assertIn('>Confirmar</button>', html)
+        self.post(cancelar, versao=versao, motivo='Tela antiga')
+        for motivo in ('', '   ', 'a' * 501):
+            self.post(cancelar, versao=p.versao, motivo=motivo)
+            db.session.expire_all()
+            self.assertEqual(p.valor_real, 470)
+        db.session.expire_all()
+        self.assertEqual(p.valor_real, 470)
+        self.post(cancelar, versao=p.versao, motivo='Cliente desistiu da antecipação')
+        db.session.expire_all()
+        evento = EventoFinanceiro.query.filter_by(acao='cancelar_desconto').one()
+        self.assertIn('Cliente desistiu da antecipação', evento.detalhe)
+        self.assertEqual((p.valor_real, p.desconto_concedido), (500, 0))
+        self.assertFalse(p.recebimentos)
+        self.assertNotIn(cancelar, self.client.get(editar).get_data(as_text=True))
+        self.post(cancelar, versao=p.versao, motivo='Reenvio')
+        ajustar('juros', '15')
+        ajustar('desconto', '20')
+        self.post(cancelar, versao=p.versao, motivo='Fim da promoção')
+        db.session.expire_all()
+        self.assertEqual((p.valor_real, p.juros), (515, 15))
+        ajustar('desconto', '15')
+        self.post(base + '/receber', versao=p.versao, valor='500', data_pagamento=hoje_local().isoformat())
+        db.session.expire_all()
+        self.assertTrue(p.recebimentos)
+        self.post(cancelar, versao=p.versao, motivo='Parcela paga')
+        db.session.expire_all()
+        self.assertEqual(p.desconto_concedido, 15)
+        self.assertEqual(EventoFinanceiro.query.filter_by(acao='cancelar_desconto').count(), 2)
+
     def test_desconto_e_juros_alteram_somente_a_parcela_escolhida(self):
         cliente = ClienteFinanceiro(nome='Cliente com ajuste de saldo', criado_por=1)
         db.session.add(cliente)
@@ -846,8 +1469,14 @@ class FinanceiroTests(unittest.TestCase):
         versao = primeira.versao
         sem_parcela = self.post(f'{url}/desconto', versao=versao, valor='1000', motivo='Acordo comercial')
         self.assertEqual(sem_parcela.status_code, 404)
-        self.post(f'{url}/desconto?parcela_id={primeira.id}', versao=versao,
-                  valor='1000', motivo='Acordo comercial')
+        resposta = self.post(f'{url}/desconto?parcela_id={primeira.id}', versao=versao,
+                             valor='1000', motivo='Acordo comercial')
+        self.assertEqual(resposta.location, f'/financeiro/lancamentos?contrato_id={contrato.id}')
+        tela = self.client.get(resposta.location).get_data(as_text=True)
+        self.assertIn('Desconto aplicado na parcela 1 (R$ 1.000,00)', tela)
+        self.assertIn('de R$ 4.000,00 para R$ 3.000,00', tela)
+        self.assertNotIn('Motivo da alteração', tela)
+        self.assertNotIn('Desconto aplicado na parcela', self.client.get(resposta.location).get_data(as_text=True))
         db.session.expire_all()
         self.assertEqual([p.valor_real for p in contrato.parcelas], [Decimal('3000')] * 3)
         self.post(f'{url}/desconto?parcela_id={primeira.id}', versao=versao,
@@ -870,14 +1499,133 @@ class FinanceiroTests(unittest.TestCase):
             self.assertIn(texto, relatorio)
         self.assertNotIn('Quitada com desconto', relatorio)
 
+        lista = f'/financeiro/lancamentos?contrato_id={contrato.id}'
+        html = self.client.get(lista).get_data(as_text=True)
+        self.assertIn('<th>Valor da parcela</th><th>Recebido</th>', html)
+        desconto = r'<td>R\$ 3\.000,00\s*<small[^>]*>Desconto R\$ 1\.000,00</small>\s*</td>\s*'
+        self.assertRegex(html, desconto + '<td></td>')
+        self.assertRegex(html, r'<td>R\$ 3\.099,90\s*<small[^>]*>Juros R\$ 99,90')
+        pagamento = self.client.get(f'/financeiro/parcelas/{primeira.id}/lancamento?acao=receber')
+        self.assertRegex(pagamento.get_data(as_text=True), r'id="valor" name="valor" value="3000[.,]00"')
+        self.post(f'/financeiro/parcelas/{primeira.id}/receber', versao=primeira.versao,
+                  valor='3000', data_pagamento=hoje_local().isoformat())
+        self.assertRegex(self.client.get(lista).get_data(as_text=True),
+                         desconto + r'<td><small class="text-nowrap">R\$ 3\.000,00</small></td>')
+
+    def test_voltar_financeiro_sem_historico(self):
+        self.login(2)
+        c = self.contrato('comodato_fixo')
+        p = c.parcelas[2]
+        parcela = f'/financeiro/parcelas/{p.id}'
+        contrato = f'/financeiro/contratos/{c.id}'
+        pagamento = parcela + '/lancamento?acao=receber'
+        edicao = parcela + '/lancamento?acao=editar'
+        for rota, retorno in [
+            (edicao, pagamento),
+            (parcela + '/mes-sem-cobranca', pagamento),
+            (contrato + f'/quitar?parcela_id={p.id}', pagamento),
+            (contrato + f'/ajustar/desconto?parcela_id={p.id}', pagamento),
+            (contrato + f'/ajustar/juros?parcela_id={p.id}', pagamento),
+            (contrato + f'/renegociar?parcela_id={p.id}', edicao),
+            (pagamento, f'/financeiro/lancamentos?contrato_id={c.id}'),
+        ]:
+            with self.subTest(rota=rota):
+                html = self.client.get(rota).get_data(as_text=True)
+                self.assertIn('data-fin-metodo="GET"', html)
+                self.assertIn(retorno, re.search(r'<a data-voltar[^>]+href="([^"]+)"', html).group(1))
+
+    def test_fixo_atraso_edicao_inoperante_e_renegociacao(self):
+        self.login(2)
+        c = ContratoFinanceiro(codigo='FIXO-TESTE', cliente='Teste fixo',
+            modalidade='comodato_fixo', quantidade_parcelas=6,
+            primeiro_vencimento=date(2026, 10, 31), base_mensal=Decimal('500'),
+            valor_total=Decimal('3000'), criado_por=2)
+        gerar_parcelas(c)
+        db.session.add(c)
+        db.session.commit()
+        paga, vencida, parada, *outras = c.parcelas
+        self.post(f'/financeiro/parcelas/{paga.id}/receber', versao=paga.versao,
+                  valor='500', data_pagamento='2026-10-31')
+        db.session.expire_all()
+        self.assertEqual(situacao(vencida, date(2026, 12, 26)), 'Atrasado')
+        self.assertEqual(vencida.vencimento, date(2026, 11, 30))
+        base = f'/financeiro/parcelas/{vencida.id}'
+        url = f'/financeiro/contratos/{c.id}/renegociar'
+        lista = self.client.get(f'/financeiro/lancamentos?contrato_id={c.id}').get_data(as_text=True)
+        for acao in ('quitar', 'renegociar'):
+            pagina = self.client.get(f'/financeiro/contratos/{c.id}/{acao}?parcela_id={parada.id}').get_data(as_text=True)
+            abas = pagina.split('aria-label="Operações da parcela">')[1].split('</nav>')[0]
+            self.assertEqual(abas.count('<a '), 6)
+            self.assertIn('>Quitar contrato</a>', abas)
+            self.assertIn('>Editar parcelas</a>', abas)
+            self.assertEqual(abas.count('aria-current="page"'), 1)
+            self.assertIn(f'/parcelas/{parada.id}/lancamento?acao=editar', abas)
+            self.assertNotIn('nav-pills', pagina)
+        self.assertNotIn('Acertar saldo', lista)
+        self.assertNotIn(url, lista)
+        for acao in ('receber', 'editar'):
+            pagina = self.client.get(base + '/lancamento?acao=' + acao).get_data(as_text=True)
+            abas = pagina.split('aria-label="Operações da parcela">')[1].split('</nav>')[0]
+            self.assertEqual(abas.count('<a '), 6)
+            self.assertNotIn(url, abas)
+            if acao == 'editar':
+                self.assertIn(url, pagina)
+                self.assertNotIn('nav-pills', pagina)
+                self.assertIn('name="selecionadas"', pagina)
+                self.assertNotIn('name="etapa" value="selecionar"', pagina)
+                self.assertIn('data-remover-parcela', pagina)
+                self.assertNotIn('Remover última parcela', pagina)
+                for chave in ('adicionar-parcela', 'salvar-acordo'):
+                    self.assertIn(f'id="{chave}"', pagina)
+                self.assertIn('name="versoes" value="' + ','.join(
+                    f'{item.id}:{item.versao}' for item in c.parcelas[1:]) + '"', pagina)
+            self.assertIn(f'/financeiro/contratos/{c.id}/quitar', abas)
+        self.assertIn(base + '/lancamento?acao=receber', lista)
+        tela = self.client.get(base + '/lancamento?acao=receber').get_data(as_text=True)
+        self.assertIn(base + '/lancamento?acao=editar', tela)
+        self.assertIn(base + '/mes-sem-cobranca', tela)
+        self.post(base + '/apurar', versao=vencida.versao, vencimento='2026-12-28',
+                  valor_real='500', observacao='Prazo combinado')
+        db.session.expire_all()
+        self.assertEqual(vencida.vencimento, date(2026, 12, 28))
+        self.assertFalse(vencida.recebimentos)
+        self.post(base + '/apurar', versao=vencida.versao, valor_real='400', observacao='Teste de saldo')
+        db.session.expire_all()
+        self.assertEqual(vencida.valor_real, 500)
+        def versoes(parcelas):
+            return ','.join(f'{p.id}:{p.versao}' for p in parcelas)
+        for mes in ('Dezembro', 'Janeiro'):
+            self.post(f'/financeiro/parcelas/{parada.id}/mes-sem-cobranca',
+                      versoes=versoes(c.parcelas[2:]), motivo=mes + ' sem geração')
+            db.session.expire_all()
+        self.assertEqual([p.vencimento.isoformat() for p in c.parcelas],
+                         ['2026-10-31', '2026-12-28', '2027-02-28', '2027-03-31', '2027-04-30', '2027-05-31'])
+        resposta = self.post(url, versoes=versoes(c.parcelas[1:]),
+                             selecionadas=[vencida.id, parada.id], motivo='Acordo de prazo',
+                             vencimento=['2027-01-10', '2027-02-10', '2027-03-10'],
+                             valor=['300', '300', '400'])
+        self.assertEqual(resposta.status_code, 302)
+        db.session.expire_all()
+        self.assertEqual(len(c.parcelas), 7)
+        self.assertEqual(sum(p.valor_real for p in c.parcelas), 3000)
+        self.assertEqual(resumo(c.parcelas)['aberto'], 2500)
+        self.assertEqual(resumo(c.parcelas)['recebido'], 500)
+        self.assertEqual(paga.vencimento, date(2026, 10, 31))
+        self.assertEqual(RecebimentoFinanceiro.query.count(), 1)
+
     def test_mes_sem_cobranca_adia_calendario_sem_criar_parcela(self):
         cliente = ClienteFinanceiro(nome='Cliente com mês sem cobrança', criado_por=1)
         db.session.add(cliente)
         db.session.flush()
         for modalidade in ('comodato_fixo', 'comodato_variavel'):
             with self.subTest(modalidade=modalidade):
-                self.post('/financeiro/contratos/novo', cliente_id=str(cliente.id), modalidade=modalidade,
-                          quantidade_parcelas='60', primeiro_vencimento='2025-10-31', base_mensal='500')
+                dados = dict(cliente_id=str(cliente.id), modalidade=modalidade,
+                             primeiro_vencimento='2025-10-31', base_mensal='500')
+                if modalidade == 'comodato_fixo':
+                    dados['valor_total'] = '30000'
+                else:
+                    dados['quantidade_parcelas'] = '60'
+                self.post('/financeiro/contratos/novo', **dados)
                 contrato = ContratoFinanceiro.query.filter_by(modalidade=modalidade).one()
                 parcela = contrato.parcelas[19]
                 self.assertEqual(parcela.vencimento, date(2027, 5, 31))
@@ -885,6 +1633,16 @@ class FinanceiroTests(unittest.TestCase):
                 valores = [(p.numero, p.previsao, p.valor_real) for p in contrato.parcelas]
                 versoes = ','.join(f'{p.id}:{p.versao}' for p in contrato.parcelas[19:])
                 url = f'/financeiro/parcelas/{parcela.id}/mes-sem-cobranca'
+                tela = self.client.get(f'/financeiro/parcelas/{parcela.id}/lancamento?acao=editar')
+                self.assertEqual(tela.status_code, 200)
+                if modalidade == 'comodato_variavel':
+                    self.assertNotIn(url, tela.get_data(as_text=True))
+                    self.assertEqual(self.client.get(url).status_code, 404)
+                    self.assertEqual(self.post(url, versoes=versoes, motivo='Teste').status_code, 404)
+                    db.session.expire_all()
+                    self.assertEqual(parcela.vencimento, date(2027, 5, 31))
+                    continue
+                self.assertIn(url, tela.get_data(as_text=True))
                 previa = self.client.get(url).get_data(as_text=True)
                 self.assertIn('30/06/2027', previa)
                 self.assertIn('31/07/2027', previa)
@@ -923,6 +1681,149 @@ class FinanceiroTests(unittest.TestCase):
                 self.assertIn('parcela já paga', self.client.get(url).get_data(as_text=True))
                 self.assertEqual(parcela.vencimento, date(2027, 6, 30))
 
+    def test_cancelar_juros_preserva_desconto(self):
+        c = self.contrato('venda')
+        p = c.parcelas[0]
+        base = f'/financeiro/parcelas/{p.id}'
+        for tipo, valor in [('desconto', '20'), ('juros', '35')]:
+            self.post(f'/financeiro/contratos/{c.id}/ajustar/{tipo}?parcela_id={p.id}',
+                      versao=p.versao, valor=valor, motivo='Acordo')
+            db.session.expire_all()
+        url = base + '/cancelar-juros'
+        self.assertIn(url, self.client.get(base + '/lancamento?acao=editar').get_data(as_text=True))
+        versao = p.versao
+        for v, motivo in [(versao, '  '), (versao - 1, 'Antigo')]:
+            self.post(url, versao=v, motivo=motivo)
+            db.session.expire_all()
+            self.assertEqual(p.valor_real, 1815)
+        self.post(url, versao=versao, motivo='Erro na cobrança')
+        self.post(url, versao=versao, motivo='Duplicado')
+        db.session.expire_all()
+        self.assertEqual((p.valor_real, p.juros, p.desconto_concedido), (1780, 0, 20))
+        self.assertIn('Erro na cobrança', EventoFinanceiro.query.filter_by(acao='cancelar_juros').one().detalhe)
+
+    def test_acertar_saldo_variavel(self):
+        c = self.contrato()
+        p, q = c.parcelas[:2]
+        base = f'/financeiro/contratos/{c.id}'
+        html = self.client.get(f'/financeiro/lancamentos?contrato_id={c.id}').get_data(as_text=True)
+        for texto in ('Acertar saldo', base + '/quitar', base + '/renegociar'):
+            self.assertNotIn(texto, html)
+        self.assertIn('Registrar pagamento', html)
+        self.assertNotIn('Reagendar parcelas seguintes', self.client.get(
+            f'/financeiro/parcelas/{p.id}/lancamento?acao=receber').get_data(as_text=True))
+        self.assertIn('Não há saldo apurado', self.client.get(base + '/quitar').get_data(as_text=True))
+        self.assertIn('Salvar vencimentos', self.client.get(base + '/renegociar').get_data(as_text=True))
+        def versoes():
+            return ','.join(f'{i.id}:{i.versao}' for i in sorted(c.parcelas, key=lambda i: i.vencimento))
+        self.post(base + '/renegociar', etapa='datas', versoes=versoes(), motivo='Adiamento',
+                  **{f'data_{q.id}': '2031-01-01'})
+        db.session.expire_all()
+        self.assertEqual(q.vencimento, date(2031, 1, 1))
+        self.assertIn('Adiamento', self.client.get(base + '/renegociacoes').get_data(as_text=True))
+        p.valor_real = Decimal('125')
+        db.session.commit()
+        self.post(base + '/quitar', versoes=versoes(), valor='125', data_pagamento=hoje_local().isoformat())
+        db.session.expire_all()
+        self.assertEqual(p.recebimentos[0].valor, Decimal('125'))
+        self.assertFalse(q.recebimentos)
+        self.assertIsNone(q.valor_real)
+
+    def test_renegociar_selecao_e_historico(self):
+        c = self.contrato()
+        a, b, d, pendente = c.parcelas[:4]
+        for p in (a, b, d):
+            p.valor_real = Decimal('500')
+        db.session.add(EventoFinanceiro(parcela_id=b.id, usuario_id=1, acao='renegociacao', detalhe='Ajuste antigo'))
+        db.session.commit()
+        base = f'/financeiro/contratos/{c.id}'
+        lista = f'/financeiro/lancamentos?contrato_id={c.id}'
+        url = base + '/renegociar'
+        self.assertNotIn(url, self.client.get(lista).get_data(as_text=True))
+        def versoes():
+            return ','.join(f'{p.id}:{p.versao}' for p in sorted(c.parcelas, key=lambda p: (p.vencimento, p.numero)))
+        original = (a.valor_real, a.vencimento, a.versao)
+        dados = dict(versoes=versoes(), selecionadas=[b.id, d.id], valor=['250'] * 4,
+                     vencimento=[f'2028-0{i}-10' for i in range(1, 5)], motivo='Novo acordo')
+        for erro in (dict(motivo=' '), dict(motivo='a' * 501), dict(selecionadas=[b.id, b.id]),
+                     dict(selecionadas=[b.id, pendente.id]), dict(selecionadas=[]),
+                     dict(valor=['300'] * 4), dict(vencimento=list(reversed(dados['vencimento'])))):
+            self.assertEqual(self.post(url, **{**dados, **erro}).status_code, 400)
+        self.assertEqual(self.post(url, **dados).status_code, 302)
+        db.session.expire_all()
+        self.assertEqual((a.valor_real, a.vencimento, a.versao), original)
+        self.assertIsNone(pendente.valor_real)
+        self.assertEqual((c.codigo, c.quantidade_parcelas), ('TESTE', 50))
+        self.assertEqual(resumo(c.parcelas)['aberto'], 1500)
+        self.assertEqual(self.post(url, **dados).status_code, 400)
+        self.assertIn('1 acordo', self.client.get(lista).get_data(as_text=True))
+        # Ao incorporar b em a, o primeiro acordo permanece consultável.
+        self.assertEqual(self.post(url, versoes=versoes(), selecionadas=[a.id, b.id],
+            removidas=[b.id], valor=['750'], vencimento=['2027-01-10'], motivo='Unificar parcelas').status_code, 302)
+        db.session.expire_all()
+        self.assertEqual(c.quantidade_parcelas, 49)
+        self.assertIn('2 acordos', self.client.get(lista).get_data(as_text=True))
+        historico = self.client.get(base + '/renegociacoes').get_data(as_text=True)
+        for texto in ('Novo acordo', 'Unificar parcelas', 'Ajuste antigo', '48 → 50', '50 → 49',
+                      'R$ 500,00', 'R$ 250,00', '10/04/2028'):
+            self.assertIn(texto, historico)
+
+    def test_renegociar_proxima_parcela_por_vencimento(self):
+        c = self.contrato('venda')
+        primeira, segunda, terceira = c.parcelas[:3]
+        primeira.vencimento = date(2024, 3, 10)
+        db.session.commit()
+        base = f'/financeiro/parcelas/{segunda.id}'
+        html = self.client.get(base + '/lancamento?acao=receber').get_data(as_text=True)
+        self.assertIn(f'name="parcela_saldo" value="{primeira.id}"', html)
+        self.post(base + '/receber', versao=segunda.versao, valor='900', destino_saldo='seguinte',
+                  motivo_diferenca='Metade', data_pagamento=hoje_local().isoformat(),
+                  parcela_saldo=primeira.id, **{f'versao_{primeira.id}': primeira.versao})
+        db.session.expire_all()
+        self.assertEqual((primeira.valor_real, terceira.valor_real), (2700, 1800))
+
+    def test_remover_parcela_especifica_sem_deslocar_as_outras(self):
+        c = self.contrato('comodato_fixo')
+        paga, a, b, d, e = c.parcelas[:5]
+        paga.recebimentos.append(RecebimentoFinanceiro(valor=paga.valor_real,
+            data_pagamento=paga.vencimento, criado_por=1))
+        db.session.commit()
+        url = f'/financeiro/contratos/{c.id}/renegociar'
+        ids = [a.id, b.id, d.id, e.id]
+        dados = dict(versoes=','.join(f'{p.id}:{p.versao}' for p in c.parcelas[1:]),
+                     selecionadas=ids, removidas=[a.id, d.id], motivo='Redistribuição',
+                     valor=['3600', '3600'], vencimento=[b.vencimento.isoformat(), e.vencimento.isoformat()])
+        for invalido in (dict(motivo=' '), dict(removidas=[paga.id]), dict(removidas=[]),
+                         dict(removidas=[d.id,d.id]), dict(removidas=ids), dict(valor=['1','2'])):
+            self.assertEqual(self.post(url, **{**dados, **invalido}).status_code, 400)
+        self.assertEqual(self.post(url, **dados).status_code, 302)
+        db.session.expire_all()
+        self.assertEqual([p.id for p in c.parcelas[:3]], [paga.id, ids[1], ids[3]])
+        self.assertEqual([p.numero for p in c.parcelas[:3]], [1,3,5])
+        self.assertEqual(len(c.parcelas), 46)
+        self.assertEqual(resumo(c.parcelas)['aberto'], 47 * 1800)
+        self.assertEqual(resumo(c.parcelas)['recebido'], 1800)
+
+    def test_renegociar_remove_ultimo_vencimento_apos_adiamento(self):
+        c = ContratoFinanceiro(codigo='ADIAR', cliente='Cliente teste', modalidade='venda',
+            quantidade_parcelas=3, primeiro_vencimento=date(2027, 1, 10),
+            base_mensal=Decimal('500'), criado_por=1)
+        gerar_parcelas(c)
+        c.parcelas[0].vencimento = date(2029, 1, 10)
+        db.session.add(c)
+        db.session.commit()
+        url = f'/financeiro/contratos/{c.id}/renegociar'
+        html = self.client.get(url).get_data(as_text=True)
+        self.assertLess(html.index('2027-02-10'), html.index('2027-03-10'))
+        self.assertLess(html.index('2027-03-10'), html.index('2029-01-10'))
+        primeira, segunda, terceira = c.parcelas
+        versoes = ','.join(f'{p.id}:{p.versao}' for p in (segunda, terceira, primeira))
+        resposta = self.post(url, versoes=versoes, selecionadas=[p.id for p in c.parcelas],
+                             removidas=[primeira.id], motivo='Consolidar o saldo', valor=['500', '1000'],
+                             vencimento=['2027-02-10', '2027-03-10'])
+        self.assertEqual(resposta.status_code, 302)
+        self.assertEqual([p.numero for p in c.parcelas], [2, 3])
+
     def test_renegociar_parcelas_em_aberto_sem_recebimento(self):
         c = ContratoFinanceiro(codigo='RENEG', cliente='Cliente teste', modalidade='venda',
             quantidade_parcelas=4, primeiro_vencimento=date(2025, 1, 10),
@@ -934,24 +1835,29 @@ class FinanceiroTests(unittest.TestCase):
         self.post(f'/financeiro/parcelas/{paga.id}/receber', versao=paga.versao,
                   valor='1000', data_pagamento='2025-01-10')
         url = f'/financeiro/contratos/{c.id}/renegociar'
-        self.assertIn('Adicionar parcela', self.client.get(url).get_data(as_text=True))
+        self.assertIn('Selecionar todas', self.client.get(url).get_data(as_text=True))
         versoes = ','.join(f'{p.id}:{p.versao}' for p in c.parcelas[1:])
+        selecao = dict(versoes=versoes, selecionadas=[p.id for p in c.parcelas[1:]], motivo='Novo prazo')
+        tela = self.post(url, etapa='selecionar', **selecao)
+        self.assertIn('Adicionar parcela', tela.get_data(as_text=True))
         datas = ['2027-01-10', '2027-02-10', '2027-03-10', '2027-04-10']
-        invalida = self.post(url, versoes=versoes, valor=['700'] * 4, vencimento=datas)
+        invalida = self.post(url, **selecao, valor=['700'] * 4, vencimento=datas)
         self.assertEqual(invalida.status_code, 400)
         self.assertEqual(c.quantidade_parcelas, 4)
         valores = ['750'] * 4
-        self.assertEqual(self.post(url, versoes=versoes, valor=valores, vencimento=datas).status_code, 302)
+        self.assertEqual(self.post(url, **selecao, valor=valores, vencimento=datas).status_code, 302)
         self.assertEqual(c.quantidade_parcelas, 5)
         self.assertEqual([p.valor_real for p in c.parcelas[1:]], [Decimal('750')] * 4)
         self.assertEqual([p.vencimento.isoformat() for p in c.parcelas[1:]], datas)
         self.assertEqual(paga.vencimento, date(2025, 1, 10))
         self.assertEqual(RecebimentoFinanceiro.query.count(), 1)
-        self.assertEqual(EventoFinanceiro.query.filter_by(acao='renegociacao').count(), 4)
-        self.assertEqual(self.post(url, versoes=versoes, valor=valores, vencimento=datas).status_code, 400)
+        self.assertEqual(EventoFinanceiro.query.filter_by(acao='parcela_renegociada').count(), 4)
+        self.assertEqual(self.post(url, **selecao, valor=valores, vencimento=datas).status_code, 400)
         for quantidade in (2, 1):
             versoes = ','.join(f'{p.id}:{p.versao}' for p in c.parcelas if not p.recebimentos)
             resposta = self.post(url, versoes=versoes, valor=[str(3000 // quantidade)] * quantidade,
+                                 selecionadas=[p.id for p in c.parcelas if not p.recebimentos], motivo='Consolidar',
+                                 removidas=[p.id for p in c.parcelas if not p.recebimentos][quantidade:],
                                  vencimento=datas[:quantidade])
             self.assertEqual(resposta.status_code, 302)
             self.assertEqual(c.quantidade_parcelas, quantidade + 1)
@@ -1269,7 +2175,9 @@ class FinanceiroTests(unittest.TestCase):
             'busca': 'Novo cliente mensal', 'fornecedor': 'fornecedor novo',
         }).get_data(as_text=True)
         self.assertIn(c.codigo, filtrado)
-        self.assertIn('<dt>NF</dt><dd>123</dd>', filtrado)
+        self.assertIn(f'href="/financeiro/lancamentos?contrato_id={c.id}"', filtrado)
+        contrato_html = self.client.get(f'/financeiro/lancamentos?contrato_id={c.id}').get_data(as_text=True)
+        self.assertIn('<dt>NF</dt><dd>123</dd>', contrato_html)
         manutencao = self.client.get('/financeiro/lancamentos', query_string={
             'cliente_id': cadastro.id, 'modalidade': 'manutencao',
         }).get_data(as_text=True)

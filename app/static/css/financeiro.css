@@ -1,3 +1,14 @@
+.fin-table .badge.rounded-pill:is(.bg-success-subtle, .bg-primary-subtle) {
+  font-size: .9rem;
+  font-weight: 600;
+  line-height: 1.2;
+  padding: .38em .85em;
+}
+.fin-table .badge.rounded-pill.bg-success-subtle {
+  --bs-success-bg-subtle: #d1f5bf;
+  --bs-success-text-emphasis: #205b23;
+}
+
 /* Interface do Financeiro; a impressão mantém o layout próprio do relatório. */
 .fin-help { display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; margin-left: 8px; padding: 0; border: 1px solid #9bacc0; border-radius: 50%; background: transparent; color: #64748b; font: 600 11px Georgia, serif; vertical-align: middle; cursor: help; }
 .fin-help:hover, .fin-help:focus-visible { color: #193c60; border-color: #193c60; outline: 2px solid #b9d4ef; outline-offset: 2px; }
@@ -47,7 +58,7 @@
   .fin-metric { position: relative; border-radius: 14px; padding: 20px; box-shadow: 0 4px 18px #16324f04; }
   .fin-dashboard .fin-panel, .fin-dashboard .fin-metric { border-radius: 8px; }
   .fin-dashboard .btn { border-radius: var(--bs-btn-border-radius); }
-  .fin-metric::before { content: ''; display: block; width: 25px; height: 3px; border-radius: 9px; background: #b3c5d8; margin-bottom: 14px; }
+  .fin-metric::before { content: ''; display: block; width: 38px; height: 4px; border-radius: 9px; background: #879bb1; margin-bottom: 14px; }
   .fin-metric:nth-child(3)::before { background: #21a675; }
   .fin-metric:nth-child(5)::before { background: #e67366; }
   .fin-metric:last-child::before { background: #e8aa48; }
@@ -96,4 +107,48 @@
     .fin-head { gap: 14px; }
   }
   @media (prefers-reduced-motion: reduce) { .fin-directory-card { transition: none; } }
+}
+
+.fin-workspace .fin-tabs {
+  gap: .25rem;
+  margin-bottom: 1rem;
+  border-bottom: 1px solid var(--ls-border);
+}
+.fin-workspace .fin-tabs .nav-link {
+  font-size: .89rem;
+  font-weight: 550;
+  padding: .68rem .85rem;
+  border-radius: .65rem .65rem 0 0;
+  color: var(--bs-link-color);
+}
+.fin-workspace .fin-tabs .nav-link:hover {
+  background: rgba(13,110,253,.07);
+  border-color: transparent;
+}
+.fin-workspace .fin-tabs .nav-link.active {
+  color: var(--bs-emphasis-color);
+  background: var(--ls-surface);
+  border-color: var(--ls-border) var(--ls-border) var(--ls-surface);
+  box-shadow: inset 0 3px var(--bs-primary);
+  font-weight: 650;
+}
+.fin-workspace .fin-tabs .nav-link:focus-visible {
+  outline: 2px solid var(--bs-primary);
+  outline-offset: -3px;
+}
+.fin-workspace .btn:not(.btn-link) {
+  border-radius: .5rem;
+  font-weight: 550;
+  min-height: 2.35rem;
+}
+.fin-workspace .btn.btn-sm { min-height: 2rem; }
+@media (max-width: 1199px) {
+  .fin-workspace .fin-tabs { border: 0; gap: .4rem; }
+  .fin-workspace .fin-tabs .nav-link {
+    flex: 1 1 9rem;
+    text-align: center;
+    border: 1px solid var(--ls-border);
+    border-radius: .55rem;
+    padding: .65rem .5rem;
+  }
 }

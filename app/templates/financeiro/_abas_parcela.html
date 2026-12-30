@@ -1,0 +1,27 @@
+{% from 'financeiro/_abas.html' import aba_link %}
+{% set editar = financeiro_permitido('apurar') %}
+{% set receber = financeiro_permitido('receber') %}
+{% if not p.recebimentos and (editar or receber) %}
+<nav class="nav nav-tabs fin-tabs no-print" aria-label="Operações da parcela">
+  {% if receber %}
+    {{ aba_link('Pagamento', url_for('financeiro.lancamento', parcela_id=p.id, acao='receber'), aba == 'receber') }}
+  {% endif %}
+  {% if editar %}
+    {% if p.contrato.modalidade == 'comodato_variavel' %}
+      {{ aba_link('Lançar kWh' if p.geracao_kwh is none else 'Editar kWh', url_for('financeiro.lancamento', parcela_id=p.id, acao='editar', medir=1), aba == 'medir') }}
+    {% endif %}
+    {{ aba_link('Editar parcelas' if pode_renegociar else 'Editar parcela', url_for('financeiro.lancamento', parcela_id=p.id, acao='editar'), aba in ('editar', 'renegociar')) }}
+  {% endif %}
+  {% if pode_quitar and receber %}
+    {{ aba_link('Quitar contrato', url_for('financeiro.quitar', contrato_id=p.contrato_id, parcela_id=p.id), aba in ('quitar', 'antecipar')) }}
+  {% endif %}
+  {% if editar and p.contrato.modalidade == 'comodato_fixo' %}
+    {{ aba_link('Sistema inoperante', url_for('financeiro.mes_sem_cobranca', parcela_id=p.id), aba == 'inoperante') }}
+  {% endif %}
+  {% if editar and p.valor_real %}
+    {% for ajuste, nome in [('desconto', 'Aplicar desconto'), ('juros', 'Acrescentar juros')] %}
+      {{ aba_link(nome, url_for('financeiro.ajustar_saldo', contrato_id=p.contrato_id, tipo=ajuste, parcela_id=p.id), aba == ajuste) }}
+    {% endfor %}
+  {% endif %}
+</nav>
+{% endif %}

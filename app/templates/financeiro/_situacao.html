@@ -19,14 +19,14 @@
 {% endif %}
 {%- endmacro %}
 
-{% macro linhas_sem_cobranca(registros, identificacao, situacao_antes_do_pagamento=false) %}
+{% macro linhas_sem_cobranca(registros, identificacao, situacao_antes_do_pagamento=false, colunas_valores=4) %}
 {% for registro in registros|reverse %}
 <tr class="fin-mes-sem-cobranca">
   <td class="text-nowrap">{{ identificacao }}</td>
   <td class="text-nowrap">{{ registro.vencimento }}</td>
-  <td colspan="{{ 2 if situacao_antes_do_pagamento else 4 }}"></td>
+  <td colspan="{{ 1 if situacao_antes_do_pagamento else colunas_valores }}"></td>
   <td><span class="fw-semibold">Sistema inoperante</span><small class="d-block text-break">{{ registro.motivo }}</small></td>
-  <td{% if situacao_antes_do_pagamento %} colspan="3"{% endif %}></td>
+  <td{% if situacao_antes_do_pagamento %} colspan="2"{% endif %}></td>
 </tr>
 {% endfor %}
 {% endmacro %}

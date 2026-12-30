@@ -1,0 +1,9 @@
+{% from 'financeiro/_abas.html' import aba_link %}
+{% if financeiro_permitido('cadastros') %}
+<nav class="nav nav-tabs fin-tabs no-print" aria-label="Cadastros financeiros">
+  {{ aba_link('Clientes', url_for('financeiro.clientes'), request.endpoint == 'financeiro.clientes') }}
+  {% for chave, nome in [('fornecedores', 'Fornecedores'), ('formas_pagamento', 'Formas de pagamento')] %}
+    {{ aba_link(nome, url_for('financeiro.cadastro_auxiliar', tipo=chave), tipo == chave) }}
+  {% endfor %}
+</nav>
+{% endif %}

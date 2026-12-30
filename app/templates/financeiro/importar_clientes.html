@@ -9,7 +9,7 @@
   <div id="planilha-ajuda" class="form-text">Selecione o Excel original de até 25 MiB. A prévia usa a coluna Clientes da aba Cadastro.</div>
   <div class="d-flex flex-wrap gap-2 mt-3">
     <button class="btn btn-primary">Conferir planilha</button>
-    <a class="btn btn-outline-secondary" href="{{ url_for('financeiro.clientes') }}">Voltar</a>
+    <a data-voltar class="btn btn-outline-secondary" href="{{ url_for('financeiro.clientes') }}">Voltar</a>
   </div>
 </form>
 {% else %}
@@ -34,7 +34,7 @@
     <input type="hidden" name="previa" value="{{ previa }}">
     {% if novos %}<button class="btn btn-primary">Confirmar importação de {{ novos|length }} clientes</button>{% endif %}
     <a class="btn btn-outline-secondary" href="{{ url_for('financeiro.importar_clientes') }}">Selecionar outra planilha</a>
-    <a class="btn btn-outline-secondary" href="{{ url_for('financeiro.clientes') }}">Voltar</a>
+    <a data-voltar class="btn btn-outline-secondary" href="{{ url_for('financeiro.clientes') }}">Voltar</a>
   </form>
 </div>
 {% endif %}

@@ -1,22 +1,44 @@
 {% extends 'financeiro/base.html' %}
 {% from 'financeiro/_situacao.html' import aviso with context %}
 {% set acao = request.args.get('acao') %}
+{% set por_kwh = p.contrato.modalidade == 'comodato_variavel' and p.contrato.tarifa_kwh %}
+{% set falta_leitura = por_kwh and p.geracao_kwh is none %}
 {% set corrigindo = acao == 'corrigir' and p.recebimentos and p.valor_real is not none and financeiro_permitido('receber') %}
-{% block fin_title %}{{ {'receber':'Registrar pagamento','editar':'Editar parcela','corrigir':'Editar pagamento'}.get(acao,'Detalhes da parcela') }}{% endblock %}
+{% block fin_title %}{{ {'receber':'Registrar pagamento','editar':'Editar parcelas' if pode_renegociar else 'Editar parcela','corrigir':'Editar pagamento'}.get(acao,'Detalhes da parcela') }}{% endblock %}
 {% block fin_acoes %}
 {% if not p.recebimentos and financeiro_permitido('apurar') %}
 <div class="d-flex gap-2 flex-wrap">
-  {% if p.contrato.modalidade in ('comodato_fixo', 'comodato_variavel') %}
-  <a class="btn btn-outline-secondary" href="{{ url_for('financeiro.mes_sem_cobranca', parcela_id=p.id) }}">Sistema inoperante</a>
-  {% endif %}
   {% if p.valor_real %}
-  <a class="btn btn-outline-secondary" href="{{ url_for('financeiro.ajustar_saldo', contrato_id=p.contrato_id, tipo='desconto', parcela_id=p.id) }}">Aplicar desconto</a>
-  <a class="btn btn-outline-secondary" href="{{ url_for('financeiro.ajustar_saldo', contrato_id=p.contrato_id, tipo='juros', parcela_id=p.id) }}">Acrescentar juros</a>
+  {% for tipo, ajuste in [('desconto', p.desconto_concedido), ('juros', p.juros)] if ajuste %}
+  {% set novo = p.valor_real + ajuste if tipo == 'desconto' else p.valor_real - ajuste %}
+  <button type="button" class="btn btn-outline-danger" onclick="document.getElementById('reverter-{{ tipo }}').showModal()">Cancelar {{ tipo }}</button>
+  <dialog id="reverter-{{ tipo }}" class="rounded-3 border p-4 bg-body text-body" aria-labelledby="titulo-{{ tipo }}">
+    <form method="post" action="{{ url_for('financeiro.cancelar_' ~ tipo, parcela_id=p.id) }}" data-draft-off>
+      <input type="hidden" name="csrf_token" value="{{ financeiro_token() }}">
+      <input type="hidden" name="versao" value="{{ p.versao }}">
+      <h2 class="h5" id="titulo-{{ tipo }}">Cancelar {{ tipo }} da parcela {{ p.numero }}</h2>
+      {% if novo > 0 %}
+      <p>Ao cancelar {{ 'o desconto' if tipo == 'desconto' else 'os juros' }} de {{ ajuste|brl }}, o valor voltará a {{ novo|brl }}.</p>
+      <label class="form-label" for="motivo-{{ tipo }}">Motivo do cancelamento (obrigatório)</label>
+      <textarea class="form-control" id="motivo-{{ tipo }}" name="motivo" rows="3" maxlength="500" required autofocus
+                oninput="this.setCustomValidity(this.value.trim() ? '' : 'Informe o motivo do cancelamento.')"></textarea>
+      {% else %}<p>O cancelamento deixaria a parcela sem valor positivo. Revise os ajustes.</p>{% endif %}
+      <div class="d-flex gap-2 justify-content-end mt-3">
+        <button type="button" class="btn btn-outline-secondary" onclick="this.closest('dialog').close()">Voltar</button>
+        {% if novo > 0 %}<button type="submit" class="btn btn-danger">Confirmar</button>{% endif %}
+      </div>
+    </form>
+  </dialog>
+  {% endfor %}
   {% endif %}
 </div>
 {% endif %}
 {% endblock %}
 {% block fin_content %}
+{% if not p.recebimentos %}
+{% set aba = acao or ('receber' if financeiro_permitido('receber') else 'editar') %}
+{% include 'financeiro/_abas_parcela.html' %}
+{% endif %}
 <div class="fin-panel">
   <h2 class="fin-contract-title mb-1">{{ p.contrato.nome_cliente }}</h2>
   <p class="mb-1">{{ modalidades_financeiras[p.contrato.modalidade] }}</p>
@@ -25,6 +47,9 @@
     {% if not p.recebimentos %} &middot; Vencimento {{ p.vencimento.strftime('%d/%m/%Y') }}{% endif %}
     {{ aviso(p) }}
   </p>
+  {% if p.contrato.modalidade == 'comodato_variavel' %}
+  <p class="small mb-2">Valor previsto <strong>{{ p.previsao|brl }}</strong> · Apenas para referência</p>
+  {% endif %}
   {% if p.contrato.fornecedor or p.contrato.forma_pagamento or (p.nota_kit and acao != 'editar') %}
   <div class="d-flex flex-wrap gap-3 fin-muted small">
     {% if p.contrato.fornecedor %}<span>Fornecedor &middot; {{ p.contrato.fornecedor }}</span>{% endif %}
@@ -38,6 +63,7 @@
   <p class="mt-2 mb-0">Recebido <strong>{{ r.valor|brl }}</strong> em {{ r.data_pagamento.strftime('%d/%m/%Y') }}</p>
   {% elif not p.recebimentos and not financeiro_permitido('apurar') and not financeiro_permitido('receber') %}
   <p class="mt-2 mb-0">{{ p.valor_real|brl if p.valor_real is not none else 'Valor a apurar' }}</p>
+  {% if p.geracao_kwh is not none %}<small>Geração mensal de {{ p.geracao_kwh|string|replace('.', ',') }} kWh</small>{% endif %}
   {% endif %}
 </div>
 {% if p.recebimentos and financeiro_permitido('receber') %}
@@ -147,41 +173,54 @@
   <input type="hidden" name="versao" value="{{ p.versao }}">
   <input type="hidden" name="destino" value="lancamento">
   <div class="row g-3">
-    <div class="col-md-4"><label class="form-label" for="valor_real">Valor da parcela (R$)</label><input class="form-control" id="valor_real" name="valor_real" inputmode="decimal" value="{{ p.valor_real if p.valor_real is not none else '' }}"></div>
-    <div class="col-md-4"><label class="form-label" for="vencimento">Vencimento</label><input class="form-control" id="vencimento" name="vencimento" type="date" required value="{{ p.vencimento.isoformat() }}"></div>
-    <div class="col-md-4"><label class="form-label" for="nota_kit">NF</label><input class="form-control" id="nota_kit" name="nota_kit" maxlength="80" value="{{ p.nota_kit or '' }}"></div>
+    {% if por_kwh %}
+    {% set percentual = (percentual_comodato_variavel(p.numero) * 100)|int %}
+    <div class="col-md-6">
+      <label class="form-label fw-bold" for="geracao_kwh">Consumo gerado (kWh)</label>
+      <input class="form-control" id="geracao_kwh" data-kwh-anos="{{ (p.numero - 1) // 12 }}" data-tarifa="{{ ((p.contrato.tarifa_kwh or 0) * 100)|int }}" data-percentual="{{ percentual }}" name="geracao_kwh" inputmode="decimal"
+             value="{{ p.geracao_kwh|string|replace('.', ',') if p.geracao_kwh is not none else '' }}"
+             {{ 'required' if p.geracao_kwh is not none or request.args.get('acao') == 'receber' or request.args.get('medir') == '1' }}>
+    </div>
+    {% endif %}
+    <div class="col-md-6"><label class="form-label" for="valor_real">{{ 'Valor apurado' if p.contrato.modalidade == 'comodato_variavel' else 'Valor da parcela' }} (R$)</label><input class="form-control" id="valor_real" data-valor-kwh name="valor_real" inputmode="decimal" value="{{ p.valor_real if p.valor_real is not none else '' }}" {{ 'readonly' if por_kwh }}></div>
+    {% if por_kwh %}
+    {% include 'financeiro/_calculo_kwh.html' %}
+    {% endif %}
+    <div class="col-md-6"><label class="form-label" for="vencimento">Vencimento</label><input class="form-control" id="vencimento" name="vencimento" type="date" required value="{{ p.vencimento.isoformat() }}"></div>
     <div class="col-12"><label class="form-label" for="observacao">Motivo da alteração</label><input class="form-control" id="observacao" name="observacao" {{ 'required' if p.valor_real is not none }}></div>
   </div>
-  <button class="btn btn-primary mt-3">Salvar parcela</button>
-  {% if p.valor_real is none and financeiro_permitido('receber') %}<button class="btn btn-outline-primary mt-3" name="proximo" value="receber">Salvar e registrar pagamento</button>{% endif %}
+  <button class="btn btn-primary mt-3">Salvar</button>
 </form>
+{% if pode_renegociar and acao == 'editar' %}
+<details class="fin-panel" id="parcelas-abertas"{% if request.args.get('selecao') %} open{% endif %}>
+  <summary>Parcelas em aberto · alterar valores, incluir ou remover parcelas</summary>
+  <form class="mt-3" method="post" action="{{ url_for('financeiro.renegociar', contrato_id=p.contrato_id, parcela_id=p.id) }}" data-draft-off>
+    <input type="hidden" name="csrf_token" value="{{ financeiro_token() }}">
+    {% set todas = parcelas_edicao %}
+    <input type="hidden" name="versoes" value="{% for item in todas %}{{ item.id }}:{{ item.versao }}{% if not loop.last %},{% endif %}{% endfor %}">
+      {% include 'financeiro/_selecao_parcelas.html' %}
+  </form>
+</details>
+{% endif %}
 {% endif %}
 {% if not p.recebimentos and acao != 'editar' and financeiro_permitido('receber') %}
 <form method="post" action="{{ url_for('financeiro.receber',parcela_id=p.id) }}" class="fin-panel" id="pagamento" data-draft-off>
   <input type="hidden" name="csrf_token" value="{{ financeiro_token() }}">
   <input type="hidden" name="versao" value="{{ p.versao }}">
   <input type="hidden" name="destino" value="lancamento">
-  {% if p.valor_real is none %}
+  {% set medir = p.valor_real is none and acao == 'receber' and p.contrato.modalidade == 'comodato_variavel' and financeiro_permitido('apurar') %}
+  {% if falta_leitura %}
+    {% if financeiro_permitido('apurar') %}
+    <a href="{{ url_for('financeiro.lancamento', parcela_id=p.id, acao='editar', medir=1) }}">Informe a geração em kWh para calcular o valor antes de registrar o pagamento.</a>
+    {% else %}Aguardando medição em kWh.{% endif %}
+  {% elif p.valor_real is none and not medir %}
     <a href="{{ url_for('financeiro.lancamento', parcela_id=p.id, acao='editar') }}">Informe o valor da parcela antes de registrar o pagamento</a>
   {% else %}
   <div class="row g-3">
-    <div class="col-md-6"><label class="form-label" for="valor">Valor recebido (R$)</label><input class="form-control" id="valor" name="valor" value="{{ p.valor_real }}" inputmode="decimal" required></div>
+    {% if medir %}<input type="hidden" name="registrar_leitura" value="1">{% endif %}
+    <div class="col-md-6"><label class="form-label" for="valor">Valor recebido (R$)</label><input class="form-control" id="valor" name="valor" value="{{ '' if medir else p.valor_real }}" inputmode="decimal" required></div>
     <div class="col-md-6"><label class="form-label" for="data_pagamento">Data do pagamento</label><input class="form-control" id="data_pagamento" name="data_pagamento" type="date" max="{{ hoje_local().isoformat() }}" value="{{ hoje_local().isoformat() }}" required></div>
   </div>
-  {% if seguintes %}
-  <details class="mt-3">
-    <summary>Reagendar parcelas seguintes</summary>
-    <button type="button" class="btn btn-sm btn-outline-primary my-2" id="adiar-parcelas">Adiar parcelas seguintes em 1 mês</button>
-    <div class="table-responsive"><table class="table fin-table mb-0">
-      <thead><tr><th>Parcela</th><th>Vencimento atual</th><th>Novo vencimento</th></tr></thead>
-      <tbody>{% for seguinte in seguintes %}
-      <tr><td>{{ seguinte.numero }}<input type="hidden" name="versao_{{ seguinte.id }}" value="{{ seguinte.versao }}"></td>
-      <td>{{ seguinte.vencimento.strftime('%d/%m/%Y') }}</td>
-      <td><input class="form-control" type="date" name="vencimento_{{ seguinte.id }}" aria-label="Vencimento da parcela {{ seguinte.numero }}" value="{{ seguinte.vencimento.isoformat() }}" required></td></tr>
-      {% endfor %}</tbody>
-    </table></div>
-  </details>
-  {% endif %}
   <p class="form-text mt-2" id="aviso-acrescimo" role="status" hidden></p>
   <div class="mt-3" id="campo-motivo-diferenca" hidden>
     <label class="form-label" for="motivo-diferenca">Motivo da diferença</label>
@@ -194,6 +233,7 @@
       <label class="form-check-label" for="transferir-saldo">Transferir para o fim do contrato</label>
     </div>
     {% if seguintes and seguintes[0].valor_real is not none %}
+    <input type="hidden" name="versao_{{ seguintes[0].id }}" value="{{ seguintes[0].versao }}">
     <input type="hidden" name="parcela_saldo" value="{{ seguintes[0].id }}">
     <div class="form-check">
       <input class="form-check-input" type="radio" name="destino_saldo" id="somar-na-seguinte" value="seguinte" disabled>
@@ -227,21 +267,11 @@
     const avisoAcrescimo = document.querySelector('#aviso-acrescimo');
     const campoMotivo = document.querySelector('#campo-motivo-diferenca');
     const motivo = document.querySelector('#motivo-diferenca');
-    const total = Number({{ (p.valor_real|string)|tojson }});
     const moeda = new Intl.NumberFormat('pt-BR', {style: 'currency', currency: 'BRL'});
-    const botaoAdiar = document.querySelector('#adiar-parcelas');
-    botaoAdiar?.addEventListener('click', () => {
-      for (const data of document.querySelectorAll('#pagamento input[type=date][name^=vencimento_]:not(#vencimento_saldo)')) {
-        const [ano, mes, dia] = data.defaultValue.split('-').map(Number);
-        const ultimoDia = new Date(0);
-        ultimoDia.setUTCFullYear(ano, mes + 1, 0);
-        if (ultimoDia.getUTCFullYear() > 9999) continue;
-        data.value = ultimoDia.toISOString().slice(0, 8) + String(Math.min(dia, ultimoDia.getUTCDate())).padStart(2, '0');
-      }
-    });
     function atualizar() {
       const texto = valor.value.trim();
       const recebido = Number(texto.includes(',') ? texto.replaceAll('.', '').replace(',', '.') : texto);
+      const total = {{ 'recebido' if medir else p.valor_real }};
       const restante = Math.round((total - recebido) * 100) / 100;
       const parcial = recebido > 0 && restante > 0;
       const exigeMotivo = parcial || restante < 0;
@@ -278,5 +308,5 @@
   <ul class="mt-3 mb-0">{% for e in eventos %}<li>{{ e.criado_em|horario_local }} · Registrado por {{ e.autor.nome if e.autor else 'Sistema' }} · {{ e.detalhe|detalhe_financeiro }}</li>{% endfor %}</ul>
 </details>
 {% endif %}
-<a class="btn btn-outline-secondary" href="{{ url_for('financeiro.lancamentos',contrato_id=p.contrato_id) }}">Voltar</a>
+<a data-voltar class="btn btn-outline-secondary" href="{{ url_for('financeiro.lancamento', parcela_id=p.id, acao='receber') if acao == 'editar' and financeiro_permitido('receber') and not p.recebimentos else url_for('financeiro.lancamentos', contrato_id=p.contrato_id) }}">Voltar</a>
 {% endblock %}

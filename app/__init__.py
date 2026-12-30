@@ -79,6 +79,7 @@ def _ensure_runtime_schema_columns():
             "desconto": "NUMERIC(14, 2) NOT NULL DEFAULT 0",
         },
         "financeiro_parcelas": {
+            "geracao_kwh": "NUMERIC(14, 2)",
             "desconto_concedido": "NUMERIC(14, 2) NOT NULL DEFAULT 0",
             "juros": "NUMERIC(14, 2) NOT NULL DEFAULT 0",
         },

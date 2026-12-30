@@ -1,0 +1,39 @@
+{% extends 'financeiro/base.html' %}
+{% block fin_title %}Editar parcelas{% endblock %}
+{% block fin_content %}
+{% if p and contrato.modalidade != 'comodato_variavel' %}
+  {% set aba = 'renegociar' %}
+  {% include 'financeiro/_abas_parcela.html' %}
+{% endif %}
+<form method="post" class="fin-panel" data-draft-off>
+  <input type="hidden" name="csrf_token" value="{{ financeiro_token() }}">
+  <input type="hidden" name="versoes" value="{{ versoes }}">
+  <h2 class="h5">{{ contrato.nome_cliente }} · {{ contrato.codigo }}</h2>
+  {% if erro %}<div class="alert alert-danger" role="alert">{{ erro }}</div>{% endif %}
+  {% set pendentes = todas|selectattr('valor_real', 'none')|list if contrato.modalidade == 'comodato_variavel' else [] %}
+  {% if pendentes %}
+    {% set todas = todas|rejectattr('valor_real', 'none')|list %}
+    <p>As parcelas sem medição permitem alterar o vencimento. Para redistribuir valores, selecione parcelas já apuradas.</p>
+  {% endif %}
+  {% if todas %}
+  {% include 'financeiro/_selecao_parcelas.html' %}
+  {% elif not pendentes %}<p>O contrato está quitado.</p>{% endif %}
+  <a data-voltar class="btn btn-outline-secondary" href="{{ url_for('financeiro.lancamento', parcela_id=p.id, acao='editar', selecao=1, _anchor='parcelas-abertas') if p and pode_renegociar else url_for('financeiro.lancamentos', contrato_id=contrato.id) }}">Voltar</a>
+</form>
+{% if pendentes %}
+<form method="post" class="fin-panel" data-draft-off>
+  <input type="hidden" name="csrf_token" value="{{ financeiro_token() }}">
+  <input type="hidden" name="versoes" value="{{ versoes }}">
+  <input type="hidden" name="etapa" value="datas">
+  <h3 class="h5">Vencimentos das parcelas sem medição</h3>
+  <div class="table-responsive" style="max-height: 45vh">
+    <table class="table fin-table"><thead><tr><th>Parcela</th><th>Vencimento atual</th><th>Novo vencimento</th></tr></thead>
+    <tbody>{% for p in pendentes %}<tr><td>{{ p.numero }}</td><td>{{ p.vencimento.strftime('%d/%m/%Y') }}</td>
+      <td><input class="form-control" type="date" name="data_{{ p.id }}" aria-label="Vencimento da parcela {{ p.numero }}" value="{{ p.vencimento.isoformat() }}" required></td></tr>{% endfor %}</tbody></table>
+  </div>
+  <label for="motivo-datas" class="form-label">Motivo da alteração</label>
+  <input class="form-control mb-2" id="motivo-datas" name="motivo" maxlength="500" required>
+  <button class="btn btn-primary">Salvar vencimentos</button>
+</form>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,5 @@
+{% if financeiro_permitido('receber') and (p.valor_real is not none or (variavel and financeiro_permitido('apurar'))) %}
+  <a class="btn btn-sm btn-success text-nowrap" href="{{ url_for('financeiro.lancamento', parcela_id=p.id, acao='receber') }}">Registrar pagamento</a>
+{% elif financeiro_permitido('apurar') %}
+  <a class="btn btn-sm btn-outline-primary" href="{{ url_for('financeiro.lancamento', parcela_id=p.id, acao='editar') }}">Editar parcela</a>
+{% endif %}

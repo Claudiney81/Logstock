@@ -7,6 +7,6 @@
   <label class="form-label" for="nome">{{ 'Nome do fornecedor' if fornecedor else 'Nome da forma de pagamento' }}</label>
   <input class="form-control mb-3" id="nome" name="nome" maxlength="{{ 160 if fornecedor else 80 }}" required value="{{ request.form.get('nome',item.nome) }}">
   <button class="btn btn-primary">Salvar alterações</button>
-  <a class="btn btn-outline-secondary" href="{{ url_for('financeiro.cadastro_auxiliar',tipo=tipo) }}">Voltar</a>
+  <a data-voltar class="btn btn-outline-secondary" href="{{ url_for('financeiro.cadastro_auxiliar',tipo=tipo) }}">Voltar</a>
 </form>
 {% endblock %}

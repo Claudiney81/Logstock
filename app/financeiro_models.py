@@ -91,6 +91,7 @@ class ParcelaFinanceira(db.Model):
     vencimento = db.Column(db.Date, nullable=False, index=True)
     previsao = db.Column(db.Numeric(14, 2), nullable=False)
     valor_real = db.Column(db.Numeric(14, 2))
+    geracao_kwh = db.Column(db.Numeric(14, 2))
     desconto_concedido = db.Column(db.Numeric(14, 2), nullable=False, default=0, server_default='0')
     juros = db.Column(db.Numeric(14, 2), nullable=False, default=0, server_default='0')
     nota_kit = db.Column(db.String(80))

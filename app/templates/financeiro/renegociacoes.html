@@ -1,0 +1,38 @@
+{% extends 'financeiro/base.html' %}
+{% block fin_title %}Histórico de renegociações{% endblock %}
+{% block fin_acoes %}
+<a data-voltar class="btn btn-outline-secondary" href="{{ url_for('financeiro.lancamentos', contrato_id=contrato.id) }}">Voltar</a>
+{% endblock %}
+{% block fin_content %}
+<h2 class="h5 mb-3">{{ contrato.nome_cliente }} · {{ contrato.codigo }}</h2>
+{% for evento, acordo in acordos %}
+<details class="fin-panel" {% if loop.first %}open{% endif %}>
+  <summary><strong>Acordo {{ loop.revindex }}</strong> · {{ evento.criado_em|horario_local }} · {{ evento.autor.nome if evento.autor else evento.usuario_id }} · {{ decimal(acordo.saldo)|brl }}</summary>
+  <p class="mt-3 text-break"><strong>Motivo</strong> · {{ acordo.motivo }}</p>
+  <p>Quantidade total de parcelas do contrato · {{ acordo.quantidade_antes }} → {{ acordo.quantidade_depois }}</p>
+  <div class="row g-3">
+  {% for titulo, linhas in [('Antes', acordo.antes), ('Depois', acordo.depois)] %}
+    <div class="col-lg-6">
+      <h3 class="h6">{{ titulo }} · {{ linhas|length }} {{ 'parcela' if linhas|length == 1 else 'parcelas' }} no acordo</h3>
+      <div class="table-responsive"><table class="table fin-table">
+        <thead><tr><th>Parcela</th><th>Vencimento</th><th>Valor</th></tr></thead>
+        <tbody>{% for p in linhas %}
+          <tr><td>{{ p.numero }}</td><td>{{ p.data }}</td><td>{{ decimal(p.valor)|brl }}
+          {% if decimal(p.desconto) %}<small class="d-block">Desconto {{ decimal(p.desconto)|brl }}</small>{% endif %}
+          {% if decimal(p.juros) %}<small class="d-block">Juros {{ decimal(p.juros)|brl }}</small>{% endif %}
+          </td></tr>
+        {% endfor %}</tbody>
+      </table></div>
+    </div>
+  {% endfor %}
+  </div>
+</details>
+{% endfor %}
+{% if antigos %}
+<section class="fin-panel">
+  <h3 class="h5">Registros anteriores por parcela</h3>
+  <p>Essas alterações foram registradas separadamente e não entram na contagem de acordos.</p>
+  <ul>{% for e in antigos %}<li>{{ e.criado_em|horario_local }} · {{ e.autor.nome if e.autor else e.usuario_id }} · {{ e.detalhe }}</li>{% endfor %}</ul>
+</section>
+{% elif not acordos %}<p>Este contrato ainda não teve renegociações.</p>{% endif %}
+{% endblock %}
