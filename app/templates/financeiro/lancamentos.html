@@ -14,7 +14,6 @@
 {% block fin_acoes %}
 <div class="d-flex gap-2 flex-wrap no-print">
 {% if cadastro_filtrado or request.args.get('contrato_id') or request.args.get('contrato') %}<a data-voltar class="btn btn-outline-secondary" href="{{ url_for('financeiro.lancamentos') }}">Voltar</a>{% endif %}
-{% if financeiro_pode_importar() %}<a class="btn btn-outline-primary" href="{{ url_for('financeiro.importar_dados') }}">Importar dados</a>{% endif %}
 </div>
 {% endblock %}
 {% block fin_content %}
