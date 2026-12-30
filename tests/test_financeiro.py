@@ -875,7 +875,7 @@ class FinanceiroTests(unittest.TestCase):
                 quadro = tela.split('id="projecao-contrato"', 1)[1].split('</section>', 1)[0]
                 self.assertEqual(re.findall(r'<th scope="row">([^<]+)</th>', quadro),
                                  [mes + '/2027' for mes in meses])
-                self.assertEqual('Mês atual' in quadro, hoje.year == 2027)
+                self.assertIn('>Próximos vencimentos</h3>', quadro)
 
     def test_indicadores_de_contrato_e_medicao(self):
         cliente = ClienteFinanceiro(nome='Teste de indicadores', criado_por=1)

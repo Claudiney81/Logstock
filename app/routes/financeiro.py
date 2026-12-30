@@ -1555,7 +1555,7 @@ def projetar_contrato(contrato):
     primeiro = min((p.vencimento for p in contrato.parcelas), default=atual).replace(day=1)
     inicio = max(atual, primeiro)
     meses = projecao_vencimentos({'contrato_id': str(contrato.id), 'quadro': 'completo'}, inicio=inicio)
-    return dict(meses=meses, estimativa=projecao_variavel(contrato), futuro=inicio > atual)
+    return dict(meses=meses, estimativa=projecao_variavel(contrato))
 
 
 def projecao_vencimentos(args, *, inicio=None):
