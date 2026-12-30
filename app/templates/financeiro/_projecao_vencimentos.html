@@ -8,7 +8,7 @@
   </div>
   <div class="table-responsive">
     <table class="table fin-table report-totals mb-0">
-      <thead><tr><th>Mês</th>{% for chave, rotulo in indicadores %}<th>{{ rotulo }}</th>{% endfor %}{% if estimar %}<th>{{ 'Total projetado a receber' if relatorio_geral else 'Estimativa de comodato variável' }}</th>{% endif %}</tr></thead>
+      <thead><tr><th>Mês</th>{% for chave, rotulo in indicadores %}<th>{{ rotulo }}</th>{% endfor %}{% if estimar %}<th>{{ 'A receber (projetado)' if relatorio_geral else 'Estimativa de comodato variável' }}</th>{% endif %}</tr></thead>
       <tbody>
       {% for mes, grupo in projecao.items() %}
         <tr>

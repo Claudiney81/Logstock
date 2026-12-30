@@ -1597,7 +1597,7 @@ def linhas_projecao(meses):
     projetar = any(g['estimado'] is not None for g in meses.values())
     geral = any('projetado' in g for g in meses.values())
     if projetar:
-        colunas.append('Total projetado a receber' if geral else 'Estimativa mensal de comodato variável')
+        colunas.append('A receber (projetado)' if geral else 'Estimativa mensal de comodato variável')
     for mes, grupo in meses.items():
         rotulo = mes.strftime('%m/%Y')
         linhas.append([rotulo, *(grupo[chave] for chave, _ in TOTAIS_GERAIS)])
