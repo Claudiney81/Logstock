@@ -54,7 +54,7 @@ class FinanceiroTests(unittest.TestCase):
         from app.financeiro_models import NomeModeloFinanceiro
         self.login(1)
         url = '/financeiro/cadastros/modelos-negocio'
-        self.assertIn('Tipos de negócio', self.client.get('/financeiro/clientes').text)
+        self.assertIn('Modelos de negócio', self.client.get('/financeiro/clientes').text)
         self.assertEqual(self.post(url, codigo='venda', nome='Outro').status_code, 400)
         self.assertEqual(self.post(url, acao='excluir', codigo='venda').status_code, 400)
         self.post(url, acao='cadastrar', nome='Instalação')
@@ -68,7 +68,13 @@ class FinanceiroTests(unittest.TestCase):
         self.contrato(codigo)
         self.post(url, acao='excluir', codigo=codigo)
         self.assertEqual(NomeModeloFinanceiro.query.one().nome, 'Projetos')
-        self.assertIn('Em uso nos contratos', self.client.get(url).text)
+        tela = self.client.get(url).text
+        self.assertIn('Em uso nos contratos', tela)
+        self.assertIn('Cadastrar modelo', tela)
+        self.assertNotIn('Padrão do sistema', tela)
+        self.assertNotIn('Novos tipos usam', tela)
+        self.assertNotIn('Ex. Instalação elétrica', tela)
+        self.assertNotIn('name="acao" value="excluir"', tela)
         self.assertEqual(self.client.get('/financeiro/lancamentos?modalidade='+codigo).status_code, 200)
 
     def previa_importacao(self, *, numero=2, situacao_quitado='Quitado', total_venda=100):

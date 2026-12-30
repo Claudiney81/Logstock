@@ -2159,11 +2159,11 @@ def editar_modelos_negocio():
             tipo = NomeModeloFinanceiro.query.filter_by(codigo=codigo).with_for_update().first_or_404()
             if ContratoFinanceiro.query.filter_by(modalidade=codigo).first():
                 db.session.rollback()
-                flash('Este tipo possui contratos e não pode ser excluído.', 'warning')
+                flash('Este modelo possui contratos e não pode ser excluído.', 'warning')
             else:
                 db.session.delete(tipo)
                 db.session.commit()
-                flash('Tipo de negócio excluído.', 'success')
+                flash('Modelo de negócio excluído.', 'success')
         elif acao == 'cadastrar':
             nome = ' '.join(request.form.get('nome', '').split())
             if not nome or len(nome) > 80:
@@ -2178,7 +2178,7 @@ def editar_modelos_negocio():
                     db.session.rollback()
                     flash('Esse nome já está em uso.', 'danger')
                 else:
-                    flash('Tipo de negócio cadastrado.', 'success')
+                    flash('Modelo de negócio cadastrado.', 'success')
         else:
             abort(400)
         g.pop('nomes_modelos_financeiros', None)

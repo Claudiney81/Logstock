@@ -153,12 +153,12 @@
   }
 }
 
-.fin-workspace .fin-tipos .list-group-item {
+.fin-workspace .fin-modelos .list-group-item {
   background: transparent;
   color: inherit;
   padding: .75rem 0;
 }
-.fin-workspace .fin-tipos .list-group-item > span {
+.fin-workspace .fin-modelos .list-group-item > span {
   flex: 1 1 12rem;
   overflow-wrap: anywhere;
 }
