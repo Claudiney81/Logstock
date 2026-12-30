@@ -517,7 +517,8 @@ class FinanceiroTests(unittest.TestCase):
                 db.session.commit()
             self.assertEqual(valor_contrato_relatorio(c), Decimal(str(total)))
             lista = self.client.get(f'/financeiro/lancamentos?contrato_id={c.id}&inicio=2024-01-01&fim=2024-01-31').get_data(as_text=True)
-            self.assertIn('Valor total previsto do contrato', lista)
+            self.assertIn('Previsão original', lista)
+            self.assertIn('Projeção atualizada', lista)
             self.assertIn('R$ ' + format(total, ',.2f').translate(str.maketrans(',.', '.,')), lista)
             html = self.client.get('/financeiro/relatorios', query_string=dict(
                 quadro='comodato_variavel', inicio='2024-01-01', fim='2024-12-31')).get_data(as_text=True)
@@ -895,13 +896,29 @@ class FinanceiroTests(unittest.TestCase):
             html = self.client.get('/financeiro/'+url).text
             self.assertTrue('<span>A receber (projetado)</span><strong>R$ 32.535,88</strong>' in html, url)
             self.assertIn('R$ 720,30', html)
+            self.assertIn('<span>Previsão original</span><strong>R$ 969.567,84</strong>', html)
+            self.assertIn('<span>Projeção atualizada</span><strong>R$ 33.256,18</strong>', html)
+            self.assertIn('343,00 kWh', html)
+            self.assertIn('3,43%', html)
         csv = self.client.get('/financeiro/relatorios/exportar?'+args+'&formato=csv').text
         self.assertIn('A receber (projetado)', csv)
         self.assertIn('32535,88', csv)
+        self.assertIn('969567,84', csv)
         arquivo = self.client.get('/financeiro/relatorios/exportar?'+args+'&formato=xlsx')
         planilha = load_workbook(io.BytesIO(arquivo.data), data_only=True).active
         coluna = next(c.column for linha in planilha for c in linha if c.value == 'A receber (projetado)')
         self.assertTrue(any(linha[coluna-1].value == 32535.88 for linha in planilha))
+        self.assertEqual(planilha['F1'].value, 'Previsão original')
+        self.assertEqual(planilha['F2'].value, 969567.84)
+        proxima = contrato.parcelas[3]
+        self.post(f'/financeiro/parcelas/{proxima.id}/apurar', versao=proxima.versao, geracao_kwh='10000')
+        db.session.expire_all()
+        from app.financeiro_service import projecao_variavel
+        e = projecao_variavel(contrato)
+        self.assertEqual(e['inicial'], Decimal('969567.84'))
+        self.assertGreater(e['total'], Decimal('33256.18'))
+        self.assertEqual(e['recebido'], Decimal('720.30'))
+        self.assertEqual(e['saldo'], e['futuro'] + Decimal('7000'))
 
     def test_indicadores_de_contrato_e_medicao(self):
         cliente = ClienteFinanceiro(nome='Teste de indicadores', criado_por=1)

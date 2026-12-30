@@ -181,7 +181,10 @@ def projecao_variavel(contrato, referencia=None, parcelas=None):
     desempenho = (100 * realizado / previsto).quantize(Decimal('.01'), rounding=ROUND_HALF_UP) if previsto else None
     kwh = (contrato.previsao_geracao * realizado / previsto).quantize(
         Decimal('.01'), rounding=ROUND_HALF_UP) if contrato.previsao_geracao is not None and previsto else None
-    return dict(desempenho=desempenho, reducao=-indice if indice is not None else None,
+    leituras = [p.geracao_kwh for p in medidas if p.geracao_kwh is not None]
+    media_kwh = (sum(leituras, ZERO) / len(leituras)).quantize(
+        Decimal('.01'), rounding=ROUND_HALF_UP) if leituras else None
+    return dict(media_kwh=media_kwh, desempenho=desempenho, reducao=-indice if indice is not None else None,
                 inicial=previsto + original, diferenca=realizado + futuro - previsto - original,
                 medidas=len(medidas), ajustes=recebido + pendente - realizado,
                 previsto=previsto, realizado=realizado, recebido=recebido, atraso=atraso,

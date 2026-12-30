@@ -34,6 +34,7 @@
   .report-brand h1 { font-size: 14pt; margin: 3px 0; }
   .report-brand-meta { text-align: right; font-size: 8pt; line-height: 1.7; }
   .fin-metrics { grid-template-columns: repeat(4, 1fr) !important; gap: 8px; margin: 12px 0 18px; }
+  .fin-metrics.report-summary:has([data-fin-metric="inicial"]) { grid-template-columns: repeat(5, 1fr) !important; }
   .fin-workspace table.fin-table thead { display: table-header-group !important; }
   .fin-workspace table.fin-table thead th { position: static !important; color: #18375b !important; background: white !important; white-space: normal !important; }
   .fin-workspace table.fin-table tr { break-inside: avoid; }
@@ -195,6 +196,13 @@
     <a class="small no-print" href="{{ url_for('financeiro.exportar', formato='csv', variavel=1, **filtros_exportacao) }}">CSV da estimativa</a>
     {% endif %}
   </div>
+  {% if periodo.get('quadro') == 'comodato_variavel' %}
+  {% if totais.desempenhos|length == 1 %}
+    {% with e=totais.desempenhos[0][1] %}{% include 'financeiro/_comparativo_geracao.html' %}{% endwith %}
+  {% else %}
+    <p>Variação da previsão original <strong>{{ totais.diferenca|brl }}</strong></p>
+  {% endif %}
+  {% endif %}
   <button type="button" class="btn btn-sm btn-outline-primary no-print" data-bs-toggle="collapse" data-bs-target="#estimativa-contratos" aria-controls="estimativa-contratos" aria-expanded="false">Ver estimativas por contrato</button>
   <div id="estimativa-contratos" class="collapse d-print-block">
   <div class="table-responsive"><table class="table fin-table report-totals mb-0">

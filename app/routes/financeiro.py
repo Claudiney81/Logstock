@@ -1289,12 +1289,14 @@ INDICADORES_COMODATO = (
     ('futuro', 'Saldo futuro ajustado'), ('saldo', 'A receber (em aberto + projeção)'),
     ('inicial', 'Previsão inicial'), ('total', 'Projeção atualizada'), ('diferenca', 'Variação da receita prevista (R$)'),
     ('pendente', 'Apurado em aberto'), ('ajustes', 'Ajustes financeiros'),
+    ('media_kwh', 'Geração média (kWh)'),
 )
 
 
 TOTAIS_VARIAVEL = (
     ('contratado', 'Valor estimado'), ('recebido', 'Recebido'),
     ('aberto', 'A receber (projetado)'), ('atrasado', 'Em atraso'),
+    ('inicial', 'Previsão original'),
 )
 
 
@@ -2367,6 +2369,7 @@ def arquivo_exportacao(cabecalho,linhas,nome, *, titulo_aba=None, aba_adicional=
                 cell.font=Font(bold=True,color='FFFFFF');cell.fill=PatternFill('solid',fgColor='193055')
                 if 'Valor estimado' in colunas and 'Em atraso' in colunas:
                     notas_variavel = {
+                        'Previsão original': 'Soma das previsões originais das parcelas.',
                         'Valor estimado': 'Geração já apurada mais saldo futuro ajustado.',
                         'Recebido': 'Pagamentos acumulados dos contratos selecionados.',
                         'A receber (projetado)': 'Parcelas medidas em aberto mais a previsão futura ajustada.',

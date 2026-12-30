@@ -5,8 +5,11 @@
   <p class="small fin-muted mb-1 d-none d-print-block">{% if totais.corte %}Posição em {{ totais.corte.strftime('%d/%m/%Y') }} por vencimento e data de pagamento. Parcelas abaixo filtradas pela competência.{% else %}Acumulado dos contratos selecionados. Os filtros de período limitam a lista de parcelas.{% endif %}</p>
 {% endif %}
 <div class="fin-metrics report-summary">
-  {% for chave, rotulo in colunas %}
-  <div class="fin-metric" data-fin-metric="{{ chave }}"><span>{{ rotulo }}{% if not variavel and chave == 'contratado' and totais.inclui_estimativa %} <small>(inclui estimativas)</small>{% endif %}{% if not variavel and chave == 'aberto' %}<small data-fin-help hidden>Inclui as parcelas vencidas que continuam em aberto.</small>{% endif %}</span><strong>{{ totais[chave]|brl if totais[chave] is not none else '—' }}</strong>
+  {% if variavel %}
+  <div class="fin-metric" data-fin-metric="inicial"><span>Previsão original</span><strong>{{ totais.inicial|brl }}</strong></div>
+  {% endif %}
+  {% for chave, rotulo in colunas if chave != 'inicial' %}
+  <div class="fin-metric" data-fin-metric="{{ chave }}"><span>{{ 'Projeção atualizada' if variavel and chave == 'contratado' else rotulo }}{% if not variavel and chave == 'contratado' and totais.inclui_estimativa %} <small>(inclui estimativas)</small>{% endif %}{% if not variavel and chave == 'aberto' %}<small data-fin-help hidden>Inclui as parcelas vencidas que continuam em aberto.</small>{% endif %}</span><strong>{{ totais[chave]|brl if totais[chave] is not none else '—' }}</strong>
   {% if variavel %}<small class="fin-muted d-none d-print-block">{{ {'contratado':'Apurado e previsão futura','recebido':'Pagamentos registrados','aberto':'Em aberto e previsão futura','atrasado':'Já incluído em A receber'}[chave] }}</small>{% endif %}</div>
   {% endfor %}
 </div>
@@ -26,6 +29,7 @@
     {% for chave, nome in [('previsto','Previsto para os meses medidos'),('realizado','Apurado pela geração'),('desempenho','Desempenho'),('indice','Ajuste aplicado à previsão'),('original','Saldo futuro original'),('futuro','Saldo futuro ajustado'),('recebido','Recebido'),('pendente','Apurado em aberto'),('atraso','Em atraso'),('saldo','A receber')] %}
       <div class="col-3"><dt class="small fin-muted fw-normal">{{ nome }}</dt><dd class="fw-semibold">{{ (e[chave]|string|replace('.', ',') ~ '%') if chave in ('indice','desempenho') and e[chave] is not none else '—' if e[chave] is none else e[chave]|brl }}</dd></div>
     {% endfor %}
+    <div class="col-3"><dt class="small fin-muted fw-normal">Geração média</dt><dd class="fw-semibold">{{ (e.media_kwh|string|replace('.', ',') ~ ' kWh') if e.media_kwh is not none else '—' }}</dd></div>
     </dl>
     <p class="small mb-0">{% if e.usar_previsao %}Sem previsão medida positiva, mantém-se o saldo futuro original.{% else %}O desempenho divide o apurado pelo previsto. O ajuste divide a diferença pelo maior dos dois valores e incide apenas nas parcelas sem medição.{% endif %}</p>
   </section>

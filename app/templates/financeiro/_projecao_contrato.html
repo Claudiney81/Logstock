@@ -1,7 +1,10 @@
 {% if projecao_contrato %}
 <section class="collapse no-print" id="projecao-contrato" aria-labelledby="titulo-projecao-contrato">
-  <h3 class="h6" id="titulo-projecao-contrato">Próximos vencimentos</h3>
   {% set estimativa = projecao_contrato.estimativa %}
+  {% if estimativa %}
+    {% with e=estimativa %}{% include 'financeiro/_comparativo_geracao.html' %}{% endwith %}
+  {% endif %}
+  <h3 class="h6" id="titulo-projecao-contrato">Próximos vencimentos</h3>
   <div class="table-responsive">
     <table class="table fin-table">
       <thead><tr><th>Mês</th><th>Recebido</th><th>Em aberto</th><th>Em atraso</th>
