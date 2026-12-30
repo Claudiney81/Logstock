@@ -22,9 +22,9 @@
 {% macro indicadores(contrato) %}
 {% set valores = resumo_contrato(contrato) %}
 {% set mostrar_medicao = contrato.modalidade == 'comodato_variavel' %}
-{% set total = valor_contrato_relatorio(contrato) if mostrar_medicao else valores.total %}
-{% set totais = dict(valores, apurado=total) %}
-{% set rotulos_metricas = {'apurado': 'Valor total previsto do contrato' if mostrar_medicao else 'Valor total do contrato', 'aberto':'A receber'} %}
+{% set estimativa = projecao_variavel(contrato) if mostrar_medicao else none %}
+{% set totais = dict(valores, apurado=estimativa.total, aberto=estimativa.saldo) if estimativa else dict(valores, apurado=valores.total) %}
+{% set rotulos_metricas = {'apurado': 'Valor total previsto do contrato' if mostrar_medicao else 'Valor total do contrato', 'aberto':'A receber (projetado)' if estimativa else 'A receber'} %}
 {% include 'financeiro/_metricas.html' %}
 {{ avisos(valores) }}
 {% endmacro %}

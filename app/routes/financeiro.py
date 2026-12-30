@@ -132,7 +132,8 @@ def contexto():
                 financeiro_pode_importar=pode_importar_dados,
                 modalidades_financeiras=nomes_modalidades() if consultar_nomes else MODALIDADES,
                 modelos_negocio=nomes_modelos() if consultar_nomes else MODELOS_NEGOCIO, situacao_financeira=situacao,
-                resumo_contrato=resumo_contrato, valor_contrato_relatorio=valor_contrato_relatorio,
+                resumo_contrato=resumo_contrato, projecao_variavel=projecao_variavel,
+                valor_contrato_relatorio=valor_contrato_relatorio,
                 fator_reajuste_comodato=fator_reajuste_comodato,
                 percentual_comodato_variavel=percentual_comodato_variavel,
                 sugestoes_clientes=lambda: db.session.query(ClienteFinanceiro.id, ClienteFinanceiro.nome, ClienteFinanceiro.documento)
@@ -1293,7 +1294,7 @@ INDICADORES_COMODATO = (
 
 TOTAIS_VARIAVEL = (
     ('contratado', 'Valor estimado'), ('recebido', 'Recebido'),
-    ('aberto', 'A receber'), ('atrasado', 'Em atraso'),
+    ('aberto', 'A receber (projetado)'), ('atrasado', 'Em atraso'),
 )
 
 
@@ -1586,7 +1587,7 @@ def projecao_vencimentos(args, *, inicio=None):
             meses[mes]['pagamentos'].append(p)
     for grupo in meses.values():
         grupo.update(totais_relatorio(grupo.pop('vencimentos'), grupo.pop('pagamentos')))
-        if args.get('quadro') == 'completo':
+        if args.get('quadro') in ('completo', 'comodato_variavel'):
             grupo['projetado'] = grupo['aberto'] + (grupo['estimado'] or 0)
     return meses
 
@@ -2368,7 +2369,7 @@ def arquivo_exportacao(cabecalho,linhas,nome, *, titulo_aba=None, aba_adicional=
                     notas_variavel = {
                         'Valor estimado': 'Geração já apurada mais saldo futuro ajustado.',
                         'Recebido': 'Pagamentos acumulados dos contratos selecionados.',
-                        'A receber': 'Parcelas medidas em aberto mais a previsão futura ajustada.',
+                        'A receber (projetado)': 'Parcelas medidas em aberto mais a previsão futura ajustada.',
                         'Em atraso': 'Parte vencida já incluída em A receber.',
                     }
                     if cell.value in notas_variavel:

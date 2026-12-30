@@ -877,6 +877,32 @@ class FinanceiroTests(unittest.TestCase):
                                  [mes + '/2027' for mes in meses])
                 self.assertIn('>Próximos vencimentos</h3>', quadro)
 
+    def test_saldo_projetado_confere_com_relatorio_e_exportacao(self):
+        cliente = ClienteFinanceiro(nome='Teste de projeção', criado_por=1)
+        db.session.add(cliente)
+        db.session.commit()
+        self.post('/financeiro/contratos/novo', cliente_id=str(cliente.id), modalidade='comodato_variavel',
+                  primeiro_vencimento='2027-01-10', previsao_geracao='10000', tarifa_kwh='1')
+        contrato = ContratoFinanceiro.query.one()
+        for p, geracao, valor in zip(contrato.parcelas, ('291','350','388'), ('203,70','245','271,60')):
+            url = f'/financeiro/parcelas/{p.id}'
+            self.post(url+'/apurar', versao=p.versao, geracao_kwh=geracao)
+            db.session.expire_all()
+            self.post(url+'/receber', versao=p.versao, valor=valor, data_pagamento=hoje_local().isoformat())
+            db.session.expire_all()
+        args = f'quadro=comodato_variavel&contrato_id={contrato.id}&visao=resumo'
+        for url in (f'contratos/{contrato.id}', f'lancamentos?contrato_id={contrato.id}', 'relatorios?'+args):
+            html = self.client.get('/financeiro/'+url).text
+            self.assertTrue('<span>A receber (projetado)</span><strong>R$ 32.535,88</strong>' in html, url)
+            self.assertIn('R$ 720,30', html)
+        csv = self.client.get('/financeiro/relatorios/exportar?'+args+'&formato=csv').text
+        self.assertIn('A receber (projetado)', csv)
+        self.assertIn('32535,88', csv)
+        arquivo = self.client.get('/financeiro/relatorios/exportar?'+args+'&formato=xlsx')
+        planilha = load_workbook(io.BytesIO(arquivo.data), data_only=True).active
+        coluna = next(c.column for linha in planilha for c in linha if c.value == 'A receber (projetado)')
+        self.assertTrue(any(linha[coluna-1].value == 32535.88 for linha in planilha))
+
     def test_indicadores_de_contrato_e_medicao(self):
         cliente = ClienteFinanceiro(nome='Teste de indicadores', criado_por=1)
         for tipo in ('comodato_fixo', 'comodato_variavel'):
@@ -889,7 +915,7 @@ class FinanceiroTests(unittest.TestCase):
                 self.assertNotIn('Lançamentos do cliente', html)
                 exibir_medicao = tipo == 'comodato_variavel' and '/clientes/' not in url
                 self.assertEqual('Aguardando medição' in html, exibir_medicao)
-                for titulo in ('Recebido', 'A receber', 'Em atraso'):
+                for titulo in ('Recebido', 'A receber (projetado)' if exibir_medicao else 'A receber', 'Em atraso'):
                     self.assertIn(f'<span>{titulo}</span>', html)
 
     def test_lancamentos_modelo_isolado_e_com_vencimento(self):
