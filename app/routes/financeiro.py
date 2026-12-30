@@ -1296,7 +1296,7 @@ INDICADORES_COMODATO = (
 TOTAIS_VARIAVEL = (
     ('contratado', 'Valor estimado'), ('recebido', 'Recebido'),
     ('aberto', 'A receber (projetado)'), ('atrasado', 'Em atraso'),
-    ('inicial', 'Previsão original'),
+    ('inicial', 'Previsão inicial'),
 )
 
 
@@ -2369,7 +2369,7 @@ def arquivo_exportacao(cabecalho,linhas,nome, *, titulo_aba=None, aba_adicional=
                 cell.font=Font(bold=True,color='FFFFFF');cell.fill=PatternFill('solid',fgColor='193055')
                 if 'Valor estimado' in colunas and 'Em atraso' in colunas:
                     notas_variavel = {
-                        'Previsão original': 'Soma das previsões originais das parcelas.',
+                        'Previsão inicial': 'Soma das previsões iniciais das parcelas.',
                         'Valor estimado': 'Geração já apurada mais saldo futuro ajustado.',
                         'Recebido': 'Pagamentos acumulados dos contratos selecionados.',
                         'A receber (projetado)': 'Parcelas medidas em aberto mais a previsão futura ajustada.',

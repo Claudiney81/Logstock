@@ -1,5 +1,5 @@
 <dl class="row g-2 mb-3">
-  <div class="col-sm-4"><dt class="small fin-muted">Variação da previsão original</dt><dd class="mb-0">{{ e.diferenca|brl }}</dd></div>
+  <div class="col-sm-4"><dt class="small fin-muted">Variação da previsão inicial</dt><dd class="mb-0">{{ e.diferenca|brl }}</dd></div>
   <div class="col-sm-4"><dt class="small fin-muted">Desempenho das medições</dt><dd class="mb-0">{{ (e.desempenho|string|replace('.', ',') ~ '%') if e.desempenho is not none else '—' }}</dd></div>
   <div class="col-sm-4"><dt class="small fin-muted">Geração média</dt><dd class="mb-0">{{ (e.media_kwh|string|replace('.', ',') ~ ' kWh') if e.media_kwh is not none else '—' }}</dd></div>
 </dl>

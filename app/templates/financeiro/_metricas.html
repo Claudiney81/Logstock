@@ -1,6 +1,6 @@
 <div class="fin-metrics{{ ' fin-comparativo' if totais.inicial is defined }}">
 {% if totais.inicial is defined %}
-<div class="fin-metric" data-fin-metric="inicial"><span>Previsão original</span><strong>{{ totais.inicial|brl }}</strong></div>
+<div class="fin-metric" data-fin-metric="inicial"><span>Previsão inicial</span><strong>{{ totais.inicial|brl }}</strong></div>
 {% endif %}
 {% for chave,nome in [('previsao','Valor previsto'),('apurado','Valor real apurado'),('recebido','Recebido'),('aberto','Em aberto'),('atrasado','Em atraso')] if chave != 'previsao' or mostrar_previsao|default(false) %}
 <div class="fin-metric" data-fin-metric="{{ chave }}"><span>{{ (rotulos_metricas|default({})).get(chave,nome) }}</span><strong>{{ totais[chave]|brl }}</strong></div>

@@ -6,7 +6,7 @@
 {% endif %}
 <div class="fin-metrics report-summary">
   {% if variavel %}
-  <div class="fin-metric" data-fin-metric="inicial"><span>Previsão original</span><strong>{{ totais.inicial|brl }}</strong></div>
+  <div class="fin-metric" data-fin-metric="inicial"><span>Previsão inicial</span><strong>{{ totais.inicial|brl }}</strong></div>
   {% endif %}
   {% for chave, rotulo in colunas if chave != 'inicial' %}
   <div class="fin-metric" data-fin-metric="{{ chave }}"><span>{{ 'Projeção atualizada' if variavel and chave == 'contratado' else rotulo }}{% if not variavel and chave == 'contratado' and totais.inclui_estimativa %} <small>(inclui estimativas)</small>{% endif %}{% if not variavel and chave == 'aberto' %}<small data-fin-help hidden>Inclui as parcelas vencidas que continuam em aberto.</small>{% endif %}</span><strong>{{ totais[chave]|brl if totais[chave] is not none else '—' }}</strong>

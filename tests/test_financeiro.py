@@ -517,7 +517,7 @@ class FinanceiroTests(unittest.TestCase):
                 db.session.commit()
             self.assertEqual(valor_contrato_relatorio(c), Decimal(str(total)))
             lista = self.client.get(f'/financeiro/lancamentos?contrato_id={c.id}&inicio=2024-01-01&fim=2024-01-31').get_data(as_text=True)
-            self.assertIn('Previsão original', lista)
+            self.assertIn('Previsão inicial', lista)
             self.assertIn('Projeção atualizada', lista)
             self.assertIn('R$ ' + format(total, ',.2f').translate(str.maketrans(',.', '.,')), lista)
             html = self.client.get('/financeiro/relatorios', query_string=dict(
@@ -896,7 +896,7 @@ class FinanceiroTests(unittest.TestCase):
             html = self.client.get('/financeiro/'+url).text
             self.assertTrue('<span>A receber (projetado)</span><strong>R$ 32.535,88</strong>' in html, url)
             self.assertIn('R$ 720,30', html)
-            self.assertIn('<span>Previsão original</span><strong>R$ 969.567,84</strong>', html)
+            self.assertIn('<span>Previsão inicial</span><strong>R$ 969.567,84</strong>', html)
             self.assertIn('<span>Projeção atualizada</span><strong>R$ 33.256,18</strong>', html)
             self.assertIn('343,00 kWh', html)
             self.assertIn('3,43%', html)
@@ -908,7 +908,7 @@ class FinanceiroTests(unittest.TestCase):
         planilha = load_workbook(io.BytesIO(arquivo.data), data_only=True).active
         coluna = next(c.column for linha in planilha for c in linha if c.value == 'A receber (projetado)')
         self.assertTrue(any(linha[coluna-1].value == 32535.88 for linha in planilha))
-        self.assertEqual(planilha['F1'].value, 'Previsão original')
+        self.assertEqual(planilha['F1'].value, 'Previsão inicial')
         self.assertEqual(planilha['F2'].value, 969567.84)
         proxima = contrato.parcelas[3]
         self.post(f'/financeiro/parcelas/{proxima.id}/apurar', versao=proxima.versao, geracao_kwh='10000')

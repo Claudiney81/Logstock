@@ -200,7 +200,7 @@
   {% if totais.desempenhos|length == 1 %}
     {% with e=totais.desempenhos[0][1] %}{% include 'financeiro/_comparativo_geracao.html' %}{% endwith %}
   {% else %}
-    <p>Variação da previsão original <strong>{{ totais.diferenca|brl }}</strong></p>
+    <p>Variação da previsão inicial <strong>{{ totais.diferenca|brl }}</strong></p>
   {% endif %}
   {% endif %}
   <button type="button" class="btn btn-sm btn-outline-primary no-print" data-bs-toggle="collapse" data-bs-target="#estimativa-contratos" aria-controls="estimativa-contratos" aria-expanded="false">Ver estimativas por contrato</button>
