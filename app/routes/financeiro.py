@@ -1551,13 +1551,16 @@ def painel_relatorios():
 def projetar_contrato(contrato):
     if not permitido('relatorios'):
         return None
-    meses = projecao_vencimentos({'contrato_id': str(contrato.id), 'quadro': 'completo'})
-    return dict(meses=meses, estimativa=projecao_variavel(contrato))
+    atual = hoje_local().replace(day=1)
+    primeiro = min((p.vencimento for p in contrato.parcelas), default=atual).replace(day=1)
+    inicio = max(atual, primeiro)
+    meses = projecao_vencimentos({'contrato_id': str(contrato.id), 'quadro': 'completo'}, inicio=inicio)
+    return dict(meses=meses, estimativa=projecao_variavel(contrato), futuro=inicio > atual)
 
 
-def projecao_vencimentos(args):
-    hoje = hoje_local()
-    inicio = hoje.replace(day=1)
+def projecao_vencimentos(args, *, inicio=None):
+    if inicio is None:
+        inicio = hoje_local().replace(day=1)
     meses = {vencimento_mensal(inicio, i): dict(parcelas=[], vencimentos=[], pagamentos=[], estimado=None)
              for i in range(4)}
     ultimo = max(meses)

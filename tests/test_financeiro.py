@@ -861,6 +861,22 @@ class FinanceiroTests(unittest.TestCase):
             quantidade_parcelas=48,primeiro_vencimento=date(2024,1,31),base_mensal=Decimal('1800.00'),criado_por=1)
         gerar_parcelas(c);db.session.add(c);db.session.commit();return c
 
+    def test_projecao_contrato_futuro_e_em_andamento(self):
+        self.login(1)
+        contrato = self.contrato()
+        for i, parcela in enumerate(contrato.parcelas):
+            parcela.vencimento = vencimento_mensal(date(2027, 1, 10), i)
+        contrato.primeiro_vencimento = date(2027, 1, 10)
+        db.session.commit()
+        for hoje, meses in [(date(2026, 12, 30), ['01', '02', '03', '04']),
+                            (date(2027, 3, 1), ['03', '04', '05', '06'])]:
+            with patch('app.routes.financeiro.hoje_local', return_value=hoje):
+                tela = self.client.get(f'/financeiro/contratos/{contrato.id}').text
+                quadro = tela.split('id="projecao-contrato"', 1)[1].split('</section>', 1)[0]
+                self.assertEqual(re.findall(r'<th scope="row">([^<]+)</th>', quadro),
+                                 [mes + '/2027' for mes in meses])
+                self.assertEqual('Mês atual' in quadro, hoje.year == 2027)
+
     def test_indicadores_de_contrato_e_medicao(self):
         cliente = ClienteFinanceiro(nome='Teste de indicadores', criado_por=1)
         for tipo in ('comodato_fixo', 'comodato_variavel'):

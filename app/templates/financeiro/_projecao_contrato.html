@@ -1,6 +1,6 @@
 {% if projecao_contrato %}
 <section class="collapse no-print" id="projecao-contrato" aria-labelledby="titulo-projecao-contrato">
-  <h3 class="h6" id="titulo-projecao-contrato">Mês atual e próximos três meses</h3>
+  <h3 class="h6" id="titulo-projecao-contrato">{{ 'Primeiro mês de vencimento e próximos três meses' if projecao_contrato.futuro else 'Mês atual e próximos três meses' }}</h3>
   {% set estimativa = projecao_contrato.estimativa %}
   <div class="table-responsive">
     <table class="table fin-table">
