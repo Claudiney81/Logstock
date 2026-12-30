@@ -3,7 +3,7 @@
 {% block fin_content %}
 {% include 'financeiro/_abas_cadastros.html' %}
 {% set fornecedor = tipo == 'fornecedores' %}
-<form method="post" class="fin-panel">
+<form method="post" autocomplete="off" data-draft-off class="fin-panel">
   <input type="hidden" name="csrf_token" value="{{ financeiro_token() }}">
   <div class="row g-3 align-items-end">
     <div class="col-md-7">

@@ -3,7 +3,7 @@
 {% block fin_content %}
 {% include 'financeiro/_abas_cadastros.html' %}
 <section class="fin-panel">
-  <form method="post" class="row g-2 align-items-end" data-draft-off>
+  <form method="post" autocomplete="off" class="row g-2 align-items-end" data-draft-off>
     <input type="hidden" name="csrf_token" value="{{ financeiro_token() }}">
     <input type="hidden" name="acao" value="cadastrar">
     <div class="col-sm-7 col-lg-5">

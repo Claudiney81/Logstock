@@ -8,7 +8,7 @@
   {% endif %}
   <div class="position-relative"{% if seletor_exportacao %} data-fin-cliente-campo hidden{% endif %}>
     <input class="form-control" type="search" id="{{ campo }}"{% if not seletor_exportacao %} name="busca" value="{{ request.args.get('busca', '') }}"{% endif %} autocomplete="off"
-           aria-controls="sugestoes-{{ campo }}" placeholder="{{ placeholder_busca|default('Nome ou CPF/CNPJ') }}">
+           aria-controls="sugestoes-{{ campo }}" title="{{ placeholder_busca|default('Nome ou CPF/CNPJ') }}">
     <div id="sugestoes-{{ campo }}" class="position-absolute top-100 start-0 w-100 z-3 mt-1 p-1 border rounded bg-body shadow-sm overflow-auto"
          style="max-height: 12rem" hidden>
       {% for id, nome, documento in opcoes_clientes %}

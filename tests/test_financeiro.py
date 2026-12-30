@@ -50,6 +50,21 @@ class FinanceiroTests(unittest.TestCase):
     def post(self,path,**data):
         return self.client.post(path,data={'csrf_token':'test-token',**data})
 
+    def test_novo_lancamento_inicia_vazio(self):
+        self.login(1)
+        for modelo in ('venda', 'venda_avulsa', 'manutencao', 'comodato_fixo', 'comodato_variavel'):
+            with self.subTest(modelo=modelo):
+                resposta = self.client.get('/financeiro/contratos/novo?modalidade=' + modelo)
+                self.assertEqual(resposta.status_code, 200)
+                form = resposta.text.split('id="novo-lancamento"', 1)[1].split('</form>', 1)[0]
+                self.assertIn('data-draft-off', form.split('>', 1)[0])
+                self.assertIn('autocomplete="off"', form.split('>', 1)[0])
+                self.assertNotIn('placeholder=', form)
+                self.assertNotIn(' selected', form)
+                for campo in re.findall(r'<input[^>]*>', form):
+                    if 'type="hidden"' not in campo:
+                        self.assertNotRegex(campo, r'value="[^"]+"')
+
     def test_tipos_de_negocio_preservam_historico(self):
         from app.financeiro_models import NomeModeloFinanceiro
         self.login(1)

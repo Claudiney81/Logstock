@@ -25,7 +25,7 @@
   </div>
 </nav>
 {% if modalidade in modelos_negocio %}
-<form method="post" class="fin-panel" id="novo-lancamento">
+<form method="post" class="fin-panel" id="novo-lancamento" autocomplete="off" data-draft-off>
   <input type="hidden" name="csrf_token" value="{{ financeiro_token() }}">
   <input type="hidden" name="modalidade" value="{{ modalidade }}">
   {% if not variavel and not fixo %}<input type="hidden" name="calendario" value="1">{% endif %}
@@ -33,7 +33,7 @@
     <div class="col-md-5" data-fin-cliente-busca>
       <label class="form-label" for="cliente_id">Cliente</label>
       <select class="form-select" id="cliente_id" name="cliente_id" required>
-        <option value="">Selecione</option>
+        <option value=""></option>
         {% for c in clientes %}<option value="{{ c.id }}" {{ 'selected' if cliente_id==c.id|string }}>{{ c.nome }}{{ ' · ' + c.documento if c.documento else '' }}</option>{% endfor %}
       </select>
       <div class="position-relative" data-fin-cliente-campo hidden>
@@ -62,7 +62,7 @@
     <div class="col-md-3">
       <label class="form-label" for="previsao_geracao">Base de geração contratada (kWh)</label>
       <input class="form-control" id="previsao_geracao" name="previsao_geracao" inputmode="decimal"
-             placeholder="10.000" value="{{ request.form.get('previsao_geracao', '') }}" required>
+             title="Informe a geração prevista em kWh. Exemplo: 10.000." value="{{ request.form.get('previsao_geracao', '') }}" required>
     </div>
     <div class="col-md-3">
       <label class="form-label" for="primeiro_vencimento">Vencimento da primeira parcela</label>
@@ -72,13 +72,13 @@
     <div class="col-md-3">
       <label class="form-label" for="tarifa_kwh">Valor do kWh (R$)</label>
       <input class="form-control" id="tarifa_kwh" name="tarifa_kwh" inputmode="decimal"
-             placeholder="1,00" value="{{ request.form.get('tarifa_kwh', '1,00') }}" required>
+             title="Informe a tarifa de cada kWh em reais. Exemplo: 1,00." value="{{ request.form.get('tarifa_kwh', '') }}" required>
     </div>
     {% elif fixo %}
     <div class="col-md-4">
       <label class="form-label" for="base_mensal">Valor da parcela (R$)</label>
       <input class="form-control" id="base_mensal" name="base_mensal" inputmode="decimal"
-             placeholder="1.000,00" value="{{ request.form.get('base_mensal', '') }}" required>
+             title="Informe o valor mensal em reais. Exemplo: 1.000,00." value="{{ request.form.get('base_mensal', '') }}" required>
     </div>
     <div class="col-md-4">
       <label class="form-label" for="primeiro_vencimento">Vencimento da primeira parcela</label>
@@ -116,7 +116,7 @@
     {% endif %}
     {% if not fixo and not variavel %}<div class="col-md-3" id="campo-quantidade-parcelas">
       <label class="form-label" for="quantidade_parcelas">Quantidade de parcelas</label>
-      <input class="form-control" id="quantidade_parcelas" name="quantidade_parcelas" type="number" min="1" max="600" required value="{{ request.form.get('quantidade_parcelas',1) }}">
+      <input class="form-control" id="quantidade_parcelas" name="quantidade_parcelas" type="number" min="1" max="600" required value="{{ request.form.get('quantidade_parcelas','') }}">
     </div>{% endif %}
     <div class="col-12">
       <label class="form-label" for="observacao">Observação</label>
@@ -130,7 +130,7 @@
     <div class="mb-3" id="acoes-calendario">
       <button type="button" class="btn btn-sm btn-outline-primary" id="datas-mensais">Preencher datas mensais</button>
     </div>
-    <div id="datas" class="row g-3" data-draft-region="vencimentos"></div>
+    <div id="datas" class="row g-3"></div>
     <p class="mt-3 mb-0" id="total-parcelas">Valor total do contrato <strong><output id="valor_total">R$ 0,00</output></strong></p>
   </fieldset>
   {% endif %}
@@ -155,6 +155,7 @@
       .trim().toLowerCase().replace(/\s+/g, ' ') === 'a vista';
     const campoQuantidade = campos.quantidade_parcelas;
     if (aVista) campoQuantidade.value = '1';
+    else if (campoQuantidade.readOnly) campoQuantidade.value = '';
     campoQuantidade.readOnly = aVista;
     form.querySelector('#campo-quantidade-parcelas').hidden = aVista;
     const quantidade = campoQuantidade.valueAsNumber;
@@ -187,7 +188,7 @@
       const valorParcela = document.createElement('input');
       valorParcela.className = 'form-control';
       valorParcela.inputMode = 'decimal';
-      valorParcela.placeholder = '0,00';
+      valorParcela.title = 'Informe o valor da parcela em reais e centavos.';
       valorParcela.name = 'valores_parcelas';
       valorParcela.id = `valor-parcela-${numero}`;
       valorParcela.required = true;
@@ -232,7 +233,6 @@
     }
   });
   form.addEventListener('input', evento => {
-    if (evento.target.name === 'valores_parcelas') delete evento.target.dataset.valorRepetido;
     if (['forma_pagamento', 'quantidade_parcelas', 'valores_parcelas'].includes(evento.target.name)) atualizar();
   });
   campos.forma_pagamento.addEventListener('change', atualizar);
@@ -244,23 +244,9 @@
       evento.preventDefault();
     }
     formatarCampoMonetario(campo);
-    if (campo.id !== 'valor-parcela-1' || !/^\d[\d.]*,\d{2}$/.test(campo.value) ||
-        lerCentavos(campo.value) === 0) return;
-
-    const seguintes = Array.from(datas.querySelectorAll('[name=valores_parcelas]')).slice(1);
-    let preencheu = false;
-    for (const seguinte of seguintes) {
-      if ((!seguinte.value.trim() || seguinte.dataset.valorRepetido) && seguinte.value !== campo.value) {
-        seguinte.value = campo.value;
-        seguinte.dataset.valorRepetido = '1';
-        preencheu = true;
-      }
-    }
-    if (preencheu) campo.dispatchEvent(new Event('input', {bubbles: true}));
   }
   form.addEventListener('keydown', confirmarValor);
   form.addEventListener('focusout', confirmarValor);
-  form.addEventListener('draft:restored', atualizar);
   window.addEventListener('pageshow', evento => {
     if (!evento.persisted) return;
     campos.forma_pagamento.value = '';
