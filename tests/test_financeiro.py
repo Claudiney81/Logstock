@@ -542,7 +542,7 @@ class FinanceiroTests(unittest.TestCase):
             impressao = html.split('id="analise-impressa"', 1)[1].split('id="projecoes"', 1)[0]
             self.assertIn('Memória de cálculo', impressao)
             self.assertNotIn('<details', impressao)
-            self.assertIn('Valor estimado', html)
+            self.assertIn('Projeção atualizada', html)
             self.assertIn('62.705,95', html)
             self.assertIn('7.667,33', html)
             resposta = self.client.get(rota + '/exportar', query_string=dict(filtros, formato='xlsx', abas=1))
@@ -621,7 +621,7 @@ class FinanceiroTests(unittest.TestCase):
                     contrato_id=c.id, formato='xlsx', abas=1)
         r = self.client.get('/financeiro/relatorios/exportar', query_string=args)
         livro = load_workbook(io.BytesIO(r.data))
-        self.assertEqual(livro['Sintético']['C2'].value, 0)
+        self.assertEqual(livro['Sintético']['D2'].value, 0)
         self.assertEqual(livro['Análise percentual']['D2'].value, 630)
         self.assertIsNone(livro['Análise percentual']['G7'].value)
         self.assertIsNone(livro['Analítico']['I2'].value)
@@ -687,7 +687,7 @@ class FinanceiroTests(unittest.TestCase):
             self.assertIn('02/2024;55610,00;0,00;0,00;0,00;;;;;;710,00', mensal)
         xlsx = self.client.get(rota + '/exportar', query_string=dict(args, formato='xlsx', abas=1))
         livro = load_workbook(io.BytesIO(xlsx.data))
-        self.assertEqual(list(livro.active.values)[1][1:5], (55610, 0, 55610, 0))
+        self.assertEqual(list(livro.active.values)[1][1:6], (55610, 55610, 0, 55610, 0))
         livro.close()
 
     def test_projecao_kwh_inclui_leituras_em_aberto(self):
@@ -730,7 +730,7 @@ class FinanceiroTests(unittest.TestCase):
             self.assertIn('Posição em 01/04/2024', html)
         xlsx = self.client.get(rota + '/exportar', query_string=dict(args, formato='xlsx', abas=1))
         livro = load_workbook(io.BytesIO(xlsx.data))
-        self.assertEqual(list(livro.active.values)[1][1:5], (32136, 2163, 29973, 0))
+        self.assertEqual(list(livro.active.values)[1][1:6], (56160, 32136, 2163, 29973, 0))
         livro.close()
         self.assertIsNone(c.parcelas[3].valor_real)
 
@@ -908,8 +908,10 @@ class FinanceiroTests(unittest.TestCase):
         planilha = load_workbook(io.BytesIO(arquivo.data), data_only=True).active
         coluna = next(c.column for linha in planilha for c in linha if c.value == 'A receber (projetado)')
         self.assertTrue(any(linha[coluna-1].value == 32535.88 for linha in planilha))
-        self.assertEqual(planilha['F1'].value, 'Previsão inicial')
-        self.assertEqual(planilha['F2'].value, 969567.84)
+        self.assertEqual([cell.value for cell in planilha[1]][1:], [
+            'Previsão inicial', 'Projeção atualizada', 'Recebido', 'A receber (projetado)', 'Em atraso'])
+        self.assertEqual(planilha['C2'].value, 33256.18)
+        self.assertEqual(planilha['B2'].value, 969567.84)
         proxima = contrato.parcelas[3]
         self.post(f'/financeiro/parcelas/{proxima.id}/apurar', versao=proxima.versao, geracao_kwh='10000')
         db.session.expire_all()

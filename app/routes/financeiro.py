@@ -1277,7 +1277,7 @@ def parcelas_relatorio(args):
 
 COLUNAS_VARIAVEL = ['Cliente', 'Contrato', 'Parcelas sem medição', 'Estimativa mensal',
                     'Saldo futuro estimado', 'Saldo apurado em aberto', 'A receber estimado até o fim',
-                    'Valor estimado do contrato', 'Previsto acumulado', 'Realizado acumulado',
+                    'Projeção atualizada', 'Previsto acumulado', 'Realizado acumulado',
                     'Recebido', 'Em atraso', 'Saldo futuro original', 'Variação (%)']
 
 
@@ -1294,9 +1294,9 @@ INDICADORES_COMODATO = (
 
 
 TOTAIS_VARIAVEL = (
-    ('contratado', 'Valor estimado'), ('recebido', 'Recebido'),
-    ('aberto', 'A receber (projetado)'), ('atrasado', 'Em atraso'),
-    ('inicial', 'Previsão inicial'),
+    ('inicial', 'Previsão inicial'), ('contratado', 'Projeção atualizada'),
+    ('recebido', 'Recebido'), ('aberto', 'A receber (projetado)'),
+    ('atrasado', 'Em atraso'),
 )
 
 
@@ -2367,10 +2367,10 @@ def arquivo_exportacao(cabecalho,linhas,nome, *, titulo_aba=None, aba_adicional=
                 sheet.append([seguro(valor) for valor in registro])
             for cell in sheet[1]:
                 cell.font=Font(bold=True,color='FFFFFF');cell.fill=PatternFill('solid',fgColor='193055')
-                if 'Valor estimado' in colunas and 'Em atraso' in colunas:
+                if 'Projeção atualizada' in colunas and 'Em atraso' in colunas:
                     notas_variavel = {
                         'Previsão inicial': 'Soma das previsões iniciais das parcelas.',
-                        'Valor estimado': 'Geração já apurada mais saldo futuro ajustado.',
+                        'Projeção atualizada': 'Geração já apurada mais saldo futuro ajustado.',
                         'Recebido': 'Pagamentos acumulados dos contratos selecionados.',
                         'A receber (projetado)': 'Parcelas medidas em aberto mais a previsão futura ajustada.',
                         'Em atraso': 'Parte vencida já incluída em A receber.',
@@ -2386,7 +2386,7 @@ def arquivo_exportacao(cabecalho,linhas,nome, *, titulo_aba=None, aba_adicional=
                     }
                     if cell.value in notas:
                         cell.comment = Comment(notas[cell.value], 'LogiStock')
-            if sheet.cell(sheet.max_row, 1).value == 'Total geral' and ('Valor total de contratos' in colunas or 'Valor estimado' in colunas):
+            if sheet.cell(sheet.max_row, 1).value == 'Total geral' and ('Valor total de contratos' in colunas or 'Projeção atualizada' in colunas):
                 for cell in sheet[sheet.max_row]:
                     cell.font = Font(bold=True, color='193055')
                     cell.fill = PatternFill('solid', fgColor='E7F0FC')
